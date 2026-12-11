@@ -12,6 +12,8 @@ const EXPORT_VERSION = 1
 const MAX_ROWS = 20_000
 
 interface RawRow {
+  member_id: string | null
+  member_name: string | null
   id: string
   kind: string
   amount_cents: string | number
@@ -40,12 +42,13 @@ export default route({
       )
     }
 
-    const [transactions, accounts, categories, budgets, recurringRules] = await Promise.all([
+    const [transactions, accounts, categories, budgets, recurringRules, members] = await Promise.all([
       loadTransactionRows(range),
-      sql()`select id, name, kind, icon, initial_balance_cents, include_in_net_worth, sort_order, archived_at from accounts order by sort_order`,
-      sql()`select id, name, kind, parent_id, icon, sort_order, is_system, archived_at from categories order by sort_order`,
+      sql()`select id, name, kind, owner_kind, member_id, icon, initial_balance_cents, include_in_net_worth, sort_order, archived_at from accounts order by sort_order`,
+      sql()`select id, name, kind, default_shared, parent_id, icon, sort_order, is_system, archived_at from categories order by sort_order`,
       sql()`select id, period_month::text, category_id, amount_cents from budgets order by period_month`,
-      sql()`select id, kind, amount_cents, category_id, account_id, to_account_id, note, frequency, interval_count, day_of_month, day_of_week, starts_on::text, ends_on::text, last_generated_on::text, is_active from recurring_rules order by created_at`,
+      sql()`select id, member_id, kind, amount_cents, category_id, account_id, to_account_id, note, frequency, interval_count, day_of_month, day_of_week, starts_on::text, ends_on::text, last_generated_on::text, is_active from recurring_rules order by created_at`,
+      sql()`select id, name, seed_key, sort_order, archived_at from members order by sort_order`,
     ])
 
     const stamp = new Date().toISOString()
@@ -70,12 +73,15 @@ export default route({
             dateFormat: 'YYYY-MM-DD',
             note: '流水按日期倒序；预算的 period_month 为当月 1 号。',
           },
+          members,
           accounts,
           categories,
           budgets,
           recurringRules,
           transactions: transactions.map((row) => ({
             id: row.id,
+            memberId: row.member_id,
+            owner: row.member_name ?? '共同',
             kind: row.kind,
             amountCents: toCents(row.amount_cents),
             occurredOn: row.occurred_on,
@@ -97,27 +103,31 @@ export default route({
   },
 })
 
+interface ExportRange { from: string | null; to: string | null; owner: string }
+
 /** 未指定日期范围时导出全部历史记录。 */
-function resolveRange(query: ExportQueryInput): { from: string | null; to: string | null } {
-  return { from: query.from ?? null, to: query.to ?? null }
+function resolveRange(query: ExportQueryInput): ExportRange {
+  return { owner: query.owner ?? 'all', from: query.from ?? null, to: query.to ?? null }
 }
 
-async function countOverLimit(range: { from: string | null; to: string | null }): Promise<number> {
+async function countOverLimit(range: ExportRange): Promise<number> {
   const [row] = (await sql()`
     select count(*) as total
-    from transactions
+    from transactions t
     where (${range.from}::date is null or occurred_on >= ${range.from}::date)
       and (${range.to}::date is null or occurred_on <= ${range.to}::date)
+      and (${range.owner}::text = 'all' or t.member_id is not distinct from ${['shared', 'all'].includes(range.owner) ? null : range.owner}::uuid)
   `) as unknown as Array<{ total: string | number }>
 
   const total = Number(row?.total ?? 0)
   return total > MAX_ROWS ? total : 0
 }
 
-async function loadTransactionRows(range: { from: string | null; to: string | null }): Promise<RawRow[]> {
+async function loadTransactionRows(range: ExportRange): Promise<RawRow[]> {
   return (await sql()`
     select
       t.id,
+      t.member_id, m.name as member_name,
       t.kind,
       t.amount_cents,
       t.occurred_on::text as occurred_on,
@@ -129,12 +139,14 @@ async function loadTransactionRows(range: { from: string | null; to: string | nu
       t.recurring_rule_id,
       t.created_at::text as created_at
     from transactions t
+    left join members m on m.id = t.member_id
     left join categories c on c.id = t.category_id
     left join categories p on p.id = c.parent_id
     left join accounts a on a.id = t.account_id
     left join accounts ta on ta.id = t.to_account_id
     where (${range.from}::date is null or t.occurred_on >= ${range.from}::date)
       and (${range.to}::date is null or t.occurred_on <= ${range.to}::date)
+      and (${range.owner}::text = 'all' or t.member_id is not distinct from ${['shared', 'all'].includes(range.owner) ? null : range.owner}::uuid)
     order by t.occurred_on desc, t.created_at desc
   `) as unknown as RawRow[]
 }
@@ -166,12 +178,13 @@ function sendCsv(
   rows: RawRow[],
   stamp: string,
 ): void {
-  const header = ['日期', '类型', '金额(元)', '一级分类', '二级分类', '账户', '转入账户', '备注', '来源规则', '记录时间']
+  const header = ['日期', '类型', '归属', '金额(元)', '一级分类', '二级分类', '账户', '转入账户', '备注', '来源规则', '记录时间']
 
   const lines = rows.map((row) =>
     [
       row.occurred_on,
       KIND_CSV[row.kind] ?? row.kind,
+      cell(row.member_name ?? '共同'),
       // 金额不加引号：加了 Excel 会把整列当字符串，求和变成 0
       signedYuan(row.kind, toCents(row.amount_cents)),
       cell(row.parent_category_name ?? row.category_name),

@@ -75,3 +75,17 @@ describe('统计接口', () => {
     expect(sqlTag).not.toHaveBeenCalled()
   })
 })
+
+test.each(['shared', '00000000-0000-4000-8000-000000000001'])('按归属 %s 过滤且不重复展示汇总', async (owner) => {
+  const result = await request({ owner })
+  expect(result.status).toBe(200)
+  expect(result.body).not.toHaveProperty('ownerBreakdown')
+  const [strings, , id] = sqlTag.mock.calls[0]!
+  expect(strings.join('')).toContain(owner === 'shared' ? 'member_id is null' : 'member_id = ')
+  if (owner !== 'shared') expect(id).toBe(owner)
+})
+
+test('非法归属在查询前拒绝', async () => {
+  expect((await request({ owner: 'TA' })).status).toBe(400)
+  expect(sqlTag).not.toHaveBeenCalled()
+})

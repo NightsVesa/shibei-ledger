@@ -1,12 +1,13 @@
 /** 面向 iOS 快捷指令 OCR 混乱文本的账单还原提示词、模型输出校验与账簿实体映射。 */
 import { z } from 'zod'
 import type { OcrTransactionParsedDto } from '../../shared/contracts.ts'
-import type { AccountKind, CategoryKind, TransactionKind } from '../../shared/domain.ts'
+import type { AccountKind, AccountOwnerKind, CategoryKind, TransactionKind } from '../../shared/domain.ts'
 import { ApiError } from './http.ts'
 import { MAX_AMOUNT_CENTS } from './validators.ts'
 import { callAiJson, type AiChannelConfig, type ChatMessage } from './ai.ts'
 
 export interface OcrCategoryOption {
+  defaultShared?: boolean
   id: string
   name: string
   kind: CategoryKind
@@ -15,13 +16,25 @@ export interface OcrCategoryOption {
 }
 
 export interface OcrAccountOption {
+  ownerKind?: AccountOwnerKind
+  memberId?: string | null
   id: string
   name: string
   kind: AccountKind
   seedKey: string | null
 }
 
+export interface OcrMemberOption {
+  id: string
+  name: string
+  seedKey: string | null
+  sortOrder: number
+}
+
 export interface OcrExtractionContext {
+  members?: readonly OcrMemberOption[]
+  explicitOwner?: string
+  defaultMember?: string
   ocrText: string
   today: string
   categories: readonly OcrCategoryOption[]
@@ -607,9 +620,38 @@ export function buildOcrSummary(parsed: OcrTransactionParsedDto, saved: boolean)
     if (parsed.accountName) parts.push(parsed.accountName)
   }
 
-  const head = parts.join(' · ')
+  const head = parts.join(' · ') + (parsed.ownerLabel ? ` [${parsed.ownerLabel}]` : '')
   const details = parsed.note ? `${head}（${parsed.note}）` : head
   return parsed.dateFallback ? `${details} · 日期按 ${parsed.occurredOn}` : details
+}
+
+type OwnerSource = NonNullable<OcrTransactionParsedDto['ownerSource']>
+
+export function resolveOcrOwner(
+  ctx: Pick<OcrExtractionContext, 'members' | 'explicitOwner' | 'defaultMember' | 'categories'>,
+  account: OcrAccountOption | null,
+  categoryId: string | null,
+) {
+  const members = ctx.members ?? []
+  const shared = (ownerSource: OwnerSource) => ({ memberId: null, ownerLabel: '共同', ownerSource })
+  function personal(member: OcrMemberOption | undefined, ownerSource: OwnerSource) {
+    if (!member) throw new ApiError(400, '归属成员不存在或已归档', 'invalid_owner')
+    return { memberId: member.id, ownerLabel: member.name, ownerSource }
+  }
+  const find = (value: string) => members.find((m) => m.id === value || m.name === value)
+  if (ctx.explicitOwner !== undefined) {
+    if (['shared', '共同'].includes(ctx.explicitOwner)) return shared('explicit')
+    return personal(find(ctx.explicitOwner), 'explicit')
+  }
+  if (account?.ownerKind === 'shared') return shared('shared_account')
+  const category = ctx.categories.find((c) => c.id === categoryId)
+  if (category?.defaultShared || ctx.categories.some((c) => c.id === category?.parentId && c.defaultShared)) {
+    return shared('shared_category')
+  }
+  const accountMember = members.find((m) => m.id === account?.memberId)
+  if (account?.ownerKind === 'member' && accountMember) return personal(accountMember, 'member_account')
+  if (ctx.defaultMember !== undefined) return personal(find(ctx.defaultMember), 'default_member')
+  return personal(members.find((m) => m.seedKey === 'member.primary') ?? members[0], 'primary_member')
 }
 
 /** 将模型原始输出规范化并映射到当前账簿的真实分类与账户。 */
@@ -678,6 +720,7 @@ export function resolveOcrBill(
   const confidence = typeof raw.confidence === 'number' ? raw.confidence : 0.85
 
   return {
+    ...(ctx.members ? resolveOcrOwner(ctx, account, category?.id ?? null) : {}),
     kind,
     amountCents,
     occurredOn,

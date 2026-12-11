@@ -147,6 +147,8 @@ export const transactionCreateSchema = z
 export const ocrTransactionCreateSchema = z
   .object({
     id: uuid.optional(),
+    owner: name(40, '归属').optional(),
+    defaultMember: name(40, '默认成员').optional(),
     ocrText: z.string().trim().max(20_000, 'OCR 文本过长').optional(),
     text: z.string().trim().max(20_000, 'OCR 文本过长').optional(),
     dryRun: z.boolean().default(false),
@@ -156,6 +158,8 @@ export const ocrTransactionCreateSchema = z
   })
   .transform((value) => ({
     id: value.id,
+    owner: value.owner,
+    defaultMember: value.defaultMember,
     ocrText: (value.ocrText && value.ocrText.length > 0 ? value.ocrText : value.text ?? '').trim(),
     dryRun: value.dryRun,
     occurredOn: value.occurredOn,

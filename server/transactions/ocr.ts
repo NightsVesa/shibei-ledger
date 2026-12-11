@@ -57,6 +57,13 @@ export default route(
       if (typeof req.body === 'string') {
         req.body = { ocrText: req.body }
       }
+      if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+        req.body = {
+          owner: req.headers['x-shibei-owner'],
+          defaultMember: req.headers['x-shibei-member'],
+          ...req.body,
+        }
+      }
       const input = parseBody(req, ocrTransactionCreateSchema)
 
       const activeChannel = await loadActiveAiChannel()
@@ -64,7 +71,7 @@ export default route(
         throw new ApiError(400, '尚未在设置中配置并启用 AI 渠道。', 'ai_not_configured')
       }
 
-      const { categories: activeCategories, accounts: activeAccounts } = await loadActiveCatalog()
+      const { categories: activeCategories, accounts: activeAccounts, members } = await loadActiveCatalog()
       const today = todayInAppZone()
 
       const parsed = await extractBillFromOcr(
@@ -73,6 +80,9 @@ export default route(
           today,
           categories: activeCategories,
           accounts: activeAccounts,
+          members,
+          explicitOwner: input.owner,
+          defaultMember: input.defaultMember,
           overrideOccurredOn: input.occurredOn,
           overrideAccountId: input.accountId,
           defaultAccountId: input.defaultAccountId,
@@ -95,6 +105,7 @@ export default route(
         .insert(transactions)
         .values({
           id: input.id,
+          memberId: parsed.memberId ?? null,
           kind: parsed.kind,
           amountCents: parsed.amountCents,
           occurredOn: parsed.occurredOn,

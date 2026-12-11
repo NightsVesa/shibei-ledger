@@ -39,7 +39,7 @@ export default route({
       }
     }
 
-    const { categories, accounts } = await loadActiveCatalog()
+    const { categories, accounts, members } = await loadActiveCatalog()
     const today = todayInAppZone()
     const startedAt = Date.now()
 
@@ -49,6 +49,7 @@ export default route({
         today,
         categories,
         accounts,
+        members,
       },
       { channel },
     )

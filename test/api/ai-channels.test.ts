@@ -235,6 +235,7 @@ describe('AI 渠道接口', () => {
       .mockReturnValueOnce({ from: () => ({ where: () => ({ limit: async () => [ROW_1] }) }) })
       .mockReturnValueOnce({ from: () => ({ where: () => ({ orderBy: async () => [] }) }) })
       .mockReturnValueOnce({ from: () => ({ where: () => ({ orderBy: async () => [] }) }) })
+      .mockReturnValueOnce({ from: () => ({ where: () => ({ orderBy: async () => [] }) }) })
     mockExtractBill.mockResolvedValueOnce(sampleParsed)
 
     const savedTest = await call(testHandler, {
@@ -263,6 +264,7 @@ describe('AI 渠道接口', () => {
 
     // 2. 直接用表单未保存配置测试
     mockSelect
+      .mockReturnValueOnce({ from: () => ({ where: () => ({ orderBy: async () => [] }) }) })
       .mockReturnValueOnce({ from: () => ({ where: () => ({ orderBy: async () => [] }) }) })
       .mockReturnValueOnce({ from: () => ({ where: () => ({ orderBy: async () => [] }) }) })
     mockExtractBill.mockResolvedValueOnce(sampleParsed)

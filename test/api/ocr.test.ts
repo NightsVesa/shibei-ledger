@@ -5,6 +5,7 @@ import type { ApiRequest, ApiResponse } from '../../server/_lib/http.ts'
 import {
   buildOcrBillMessages,
   buildOcrSummary,
+  resolveOcrOwner,
   normalizeDateKey,
   parseAmountToCents,
   parseOcrModelJson,
@@ -99,6 +100,29 @@ const SAMPLE_ACCOUNTS: OcrAccountOption[] = [
   { id: 'acc-credit', name: '信用卡', kind: 'credit', seedKey: 'account.credit' },
 ]
 
+const members = [
+  { id: 'b', name: 'TA', seedKey: 'member.partner', sortOrder: 10 },
+  { id: 'a', name: '我', seedKey: 'member.primary', sortOrder: 20 },
+]
+
+test('显式归属、共同账户、分类继承、成员账户、设备默认与主成员按优先级推断', () => {
+  const ctx = { categories: SAMPLE_CATEGORIES, members }
+  const account = { ...SAMPLE_ACCOUNTS[0]!, ownerKind: 'member' as const, memberId: 'b' }
+  const shared = { ...account, ownerKind: 'shared' as const, memberId: null }
+  const category = 'cat-breakfast'
+  expect(resolveOcrOwner({ ...ctx, explicitOwner: 'shared' }, account, category)).toMatchObject({ memberId: null, ownerSource: 'explicit' })
+  expect(resolveOcrOwner({ ...ctx, explicitOwner: '我' }, shared, category)).toMatchObject({ memberId: 'a', ownerSource: 'explicit' })
+  expect(resolveOcrOwner(ctx, shared, category).ownerSource).toBe('shared_account')
+  for (const id of ['cat-dining', category]) {
+    const categories = ctx.categories.map((c) => ({ ...c, defaultShared: c.id === id }))
+    expect(resolveOcrOwner({ ...ctx, categories }, account, category).ownerSource).toBe('shared_category')
+  }
+  expect(resolveOcrOwner({ ...ctx, defaultMember: '我' }, account, null).ownerSource).toBe('member_account')
+  expect(resolveOcrOwner({ ...ctx, defaultMember: 'b' }, null, null)).toMatchObject({ ownerSource: 'default_member', memberId: 'b' })
+  expect(resolveOcrOwner(ctx, null, null)).toMatchObject({ ownerSource: 'primary_member', memberId: 'a' })
+  expect(() => resolveOcrOwner({ ...ctx, defaultMember: '未知' }, null, null)).toThrow('归属成员')
+})
+
 function makeSelectChain(rows: unknown[]) {
   return {
     from: () => ({
@@ -116,6 +140,7 @@ function queueOcrSelects(channel: typeof SAMPLE_CHANNEL | null = SAMPLE_CHANNEL)
     mockSelect
       .mockReturnValueOnce(makeSelectChain(SAMPLE_CATEGORIES))
       .mockReturnValueOnce(makeSelectChain(SAMPLE_ACCOUNTS))
+      .mockReturnValueOnce(makeSelectChain(members))
   }
 }
 
@@ -718,6 +743,26 @@ describe('POST /api/transactions/ocr 接口行为', () => {
     recurringRuleId: null,
     createdAt: '2026-12-04T15:40:00.000Z',
   }
+
+  test.each([
+    ['shared', '文字', null, '共同'],
+    ['shared', { ocrText: '文字', owner: 'TA' }, 'b', 'TA'],
+    ['未知', '文字', undefined, undefined],
+  ] as const)('纯文本请求头和 JSON 归属优先级 %s %j', async (owner, body, expected, label) => {
+    mockExtractBill.mockImplementationOnce(async (ctx) => ({ ...sampleParsed, ...resolveOcrOwner(ctx, null, null) }))
+    const values = makeInsertChain([{ id: sampleDto.id }])
+    mockLoadTransaction.mockResolvedValueOnce(sampleDto)
+    const response = await callEndpoint({ headers: { 'x-api-key': ACCESS_KEY, 'x-shibei-owner': owner }, body })
+    if (expected === undefined) {
+      expect(response.status).toBe(400)
+      expect(response.body.code).toBe('invalid_owner')
+      expect(values).not.toHaveBeenCalled()
+    } else {
+      expect(response.status).toBe(201)
+      expect(response.body.summary).toContain(`[${label}]`)
+      expect(values).toHaveBeenCalledWith(expect.objectContaining({ memberId: expected }))
+    }
+  })
 
   test('支持 Bearer 密钥鉴权、写入数据库并返回 201 与通知摘要', async () => {
     mockExtractBill.mockResolvedValueOnce(sampleParsed)

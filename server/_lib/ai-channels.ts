@@ -1,10 +1,10 @@
 /** AI 渠道数据库读取、脱敏映射与 OCR 账簿目录加载。 */
 import { asc, eq, isNull } from 'drizzle-orm'
-import { accounts, aiChannels, categories, type AiChannel } from '../../db/schema.ts'
+import { accounts, aiChannels, categories, members, type AiChannel } from '../../db/schema.ts'
 import type { AiChannelDto } from '../../shared/contracts.ts'
 import { maskApiKey } from './ai.ts'
 import { db } from './db.ts'
-import type { OcrAccountOption, OcrCategoryOption } from './ocr-bill.ts'
+import type { OcrAccountOption, OcrCategoryOption, OcrMemberOption } from './ocr-bill.ts'
 
 export function toAiChannelDto(row: AiChannel): AiChannelDto {
   return {
@@ -33,11 +33,13 @@ export async function loadActiveAiChannel(): Promise<AiChannel | null> {
 export async function loadActiveCatalog(): Promise<{
   categories: OcrCategoryOption[]
   accounts: OcrAccountOption[]
+  members: OcrMemberOption[]
 }> {
-  const [catRows, accRows] = await Promise.all([
+  const [catRows, accRows, memberRows] = await Promise.all([
     db()
       .select({
         id: categories.id,
+        defaultShared: categories.defaultShared,
         name: categories.name,
         kind: categories.kind,
         parentId: categories.parentId,
@@ -49,6 +51,8 @@ export async function loadActiveCatalog(): Promise<{
     db()
       .select({
         id: accounts.id,
+        ownerKind: accounts.ownerKind,
+        memberId: accounts.memberId,
         name: accounts.name,
         kind: accounts.kind,
         seedKey: accounts.seedKey,
@@ -56,7 +60,9 @@ export async function loadActiveCatalog(): Promise<{
       .from(accounts)
       .where(isNull(accounts.archivedAt))
       .orderBy(asc(accounts.sortOrder), asc(accounts.name)),
+    db().select({ id: members.id, name: members.name, seedKey: members.seedKey, sortOrder: members.sortOrder })
+      .from(members).where(isNull(members.archivedAt)).orderBy(members.sortOrder, members.createdAt, members.id),
   ])
 
-  return { categories: catRows, accounts: accRows }
+  return { categories: catRows, accounts: accRows, members: memberRows }
 }
