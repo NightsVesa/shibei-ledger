@@ -6,7 +6,9 @@ import { useLedgerStore } from '@/stores/ledger'
 import { monthPeriodLabel, receiptCode, toMonthKey } from '@/lib/date'
 import type { StatsSide } from '@/lib/statistics'
 import { queries } from '@/lib/queries'
+import ScopeSwitcher from '@/components/ScopeSwitcher.vue'
 import MonthSwitcher from '@/components/MonthSwitcher.vue'
+import MemberStats from '@/components/stats/MemberStats.vue'
 import ReceiptFoot from '@/components/receipt/ReceiptFoot.vue'
 import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
@@ -23,26 +25,29 @@ const month = ref(toMonthKey(new Date()))
 const side = ref<StatsSide>('expense')
 const trendMonths = ref(6)
 const ledger = useLedgerStore()
+if (typeof queries.members === 'function') void ledger.ensure()
 
 /** 缓存键与请求参数一致，月数与月份都会影响响应。 */
 const page = useResource(async () => {
   const requestedMonth = month.value
+  const scope = ledger.currentScope
   const requestedMonths = trendMonths.value
   return {
+    scope,
     month: requestedMonth,
     months: requestedMonths,
-    stats: await queries.stats(requestedMonth, requestedMonths),
+    stats: await queries.stats(requestedMonth, requestedMonths, scope),
   }
-}, () => `stats:v3:${month.value}:${trendMonths.value}`)
+}, () => `stats:v4:${month.value}:${trendMonths.value}:${ledger.currentScope}`)
 
 const stats = computed<StatsResponse | null>(() =>
-  page.data.value?.month === month.value ? page.data.value.stats : null,
+  page.data.value?.month === month.value && page.data.value.scope === ledger.currentScope ? page.data.value.stats : null,
 )
 /** 趋势范围变化时只重画趋势，其余小票保持不动。 */
 const trendReady = computed(() => page.data.value?.months === trendMonths.value)
 const code = computed(() => receiptCode(month.value))
 
-watch([month, trendMonths], () => void page.load(), { immediate: true })
+watch([month, trendMonths, () => ledger.currentScope], () => void page.load(), { immediate: true })
 watch(() => ledger.revision, () => void page.load())
 
 </script>
@@ -54,6 +59,11 @@ watch(() => ledger.revision, () => void page.load())
       <SegmentedControl v-model="side" :options="sides" label="收支类型" id-prefix="stats" controls="stats-content" />
       <MonthSwitcher v-model="month" />
     </header>
+    <ScopeSwitcher />
+    <button v-if="ledger.activeMembers.length <= 1 && ledger.currentScope !== 'all'" type="button"
+      class="machine mx-2 mb-3 py-1 underline" @click="ledger.setScope('all')">
+      {{ ledger.ownerLabel(ledger.currentScope) }} · 返回全部
+    </button>
 
     <div id="stats-content" role="tabpanel" :aria-labelledby="`stats-${side}-tab`" :aria-busy="page.loading.value">
       <ReceiptPaper v-if="page.error.value">
@@ -69,10 +79,13 @@ watch(() => ledger.revision, () => void page.load())
 
       <div v-else :key="month" class="space-y-6">
         <StatsOverview :stats="stats" :side="side" />
+        <ReceiptPaper v-if="ledger.currentScope === 'all' && stats.ownerBreakdown?.length">
+          <MemberStats :items="stats.ownerBreakdown" :month="month" :side="side" />
+        </ReceiptPaper>
         <CategoryStats :stats="stats" :side="side" />
         <DailyStats :stats="stats" :side="side" />
         <TrendStats v-model:months="trendMonths" :stats="stats" :side="side" :ready="trendReady" />
-        <ConsumerIndex v-if="side === 'expense'" :stats="stats" />
+        <ConsumerIndex :key="ledger.currentScope" v-if="side === 'expense'" :stats="stats" />
         <ReceiptPaper>
           <details class="mb-4 text-[0.75rem] text-ink-soft">
             <summary class="min-h-8 cursor-pointer">统计说明</summary>

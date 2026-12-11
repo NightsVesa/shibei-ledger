@@ -16,6 +16,7 @@ import { makeBudget, makeStats } from '../fixtures/stats'
 
 vi.mock('@/lib/queries', () => ({ queries: {
   budgets: vi.fn(), summary: vi.fn(), accounts: vi.fn(), categories: vi.fn(),
+  members: vi.fn(),
 } }))
 const wrappers: VueWrapper[] = []
 
@@ -46,6 +47,7 @@ beforeEach(() => {
   vi.mocked(queries.budgets).mockReset()
   vi.mocked(queries.summary).mockReset()
   vi.mocked(queries.budgets).mockResolvedValue(response())
+  vi.mocked(queries.members).mockResolvedValue({ members: [], primaryMemberId: 'primary' })
   vi.mocked(queries.accounts).mockResolvedValue({ accounts: [], netWorthCents: 0 })
   vi.mocked(queries.categories).mockResolvedValue({ all: [], tree: { expense: [], income: [] } })
 })

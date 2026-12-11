@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 月度概览。支出为负、收入为正，黑底白字突出结余。 */
 import { computed, onMounted, ref, watch } from 'vue'
+import MemberStats from '@/components/stats/MemberStats.vue'
 import ReceiptFoot from '@/components/receipt/ReceiptFoot.vue'
 import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
 import ReceiptLine from '@/components/receipt/ReceiptLine.vue'
@@ -8,10 +9,13 @@ import BudgetReceipt from '@/components/BudgetReceipt.vue'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
 import ReceiptRule from '@/components/receipt/ReceiptRule.vue'
 import ReceiptTotal from '@/components/receipt/ReceiptTotal.vue'
+import ScopeSwitcher from '@/components/ScopeSwitcher.vue'
 import MonthSwitcher from '@/components/MonthSwitcher.vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { openTxnSheetForEdit } from '@/composables/useTxnSheet'
+import type { SummaryResponse } from '@shared/contracts'
+import { readCache } from '@/lib/resource-cache'
 import { useResource } from '@/composables/useResource'
 import { receiptCode, toMonthKey } from '@/lib/date'
 import { formatYuan, formatYuanWithSymbol } from '@/lib/money'
@@ -29,16 +33,24 @@ const RECENT = 5
 const page = useResource(
   async () => {
     const requested = month.value
-    const summary = await queries.summary(requested, RECENT)
-    return { month: requested, summary }
+    const scope = ledger.currentScope
+    const summary = await queries.summary(requested, RECENT, scope)
+    return { month: requested, scope, summary }
   },
   // 缓存键包含月份与最近账目数量。
-  () => `summary:${month.value}:${RECENT}`,
+  () => `summary:${month.value}:${RECENT}:${ledger.currentScope}`,
 )
 
-const current = computed(() =>
-  page.data.value !== null && page.data.value.month === month.value ? page.data.value : null,
-)
+const current = computed(() => {
+  const data = page.data.value
+  if (data?.month === month.value && data.scope === ledger.currentScope) return data
+  // 升级前的概览缓存只有总账，首次加载时可沿用，不能带入成员视角。
+  if (page.initial.value && ledger.currentScope === 'all') {
+    const legacy = readCache<{ month: string; summary: SummaryResponse }>(`summary:${month.value}:${RECENT}`)
+    if (legacy?.month === month.value) return legacy
+  }
+  return null
+})
 
 const loadingCurrent = computed(() => current.value === null && page.error.value === null)
 
@@ -53,7 +65,12 @@ const year = computed(() => Number(month.value.slice(0, 4)))
 const monthNumber = computed(() => Number(month.value.slice(5, 7)))
 
 /** 票头副标题：2026 年 10 月 月结单 */
-const subtitle = computed(() => `${year.value} 年 ${monthNumber.value} 月`)
+const all = computed(() => ledger.currentScope === 'all')
+const scopeName = computed(() => all.value ? '全部' : ledger.ownerLabel(ledger.currentScope))
+const netWorth = computed(() => ledger.netWorthForScope(ledger.currentScope))
+const subtitle = computed(() =>
+  `${year.value} 年 ${monthNumber.value} 月${all.value ? '' : ' · ' + scopeName.value}`,
+)
 
 /** 账单编号由月份生成，保证同一月份的编号与条码稳定。 */
 const code = computed(() => `月结单 NO.${receiptCode(month.value)}`)
@@ -85,8 +102,7 @@ function reload(): void {
   void page.load()
 }
 
-watch(month, reload, { immediate: true })
-watch(() => ledger.revision, reload)
+watch([month, () => ledger.currentScope, () => ledger.revision], reload, { immediate: true })
 
 /** 净资产依赖账户数据，进入概览时须确保已加载。 */
 onMounted(() => {
@@ -100,6 +116,12 @@ onMounted(() => {
       <span class="machine">{{ isCurrentMonth ? '本月' : '历史' }}</span>
       <MonthSwitcher v-model="month" />
     </div>
+
+    <ScopeSwitcher />
+    <button v-if="ledger.activeMembers.length <= 1 && ledger.currentScope !== 'all'" type="button"
+      class="machine mx-2 mb-3 py-1 underline" @click="ledger.setScope('all')">
+      {{ ledger.ownerLabel(ledger.currentScope) }} · 返回全部
+    </button>
 
     <ReceiptPaper :key="month">
       <ReceiptHead title="拾贝记账" :subtitle="subtitle" :code="code" />
@@ -158,6 +180,9 @@ onMounted(() => {
           />
         </div>
 
+        <MemberStats v-if="all && summary?.ownerBreakdown?.length" compact
+          :month="month" :items="summary.ownerBreakdown" side="expense" />
+
         <div class="pt-4">
           <ReceiptRule variant="perf" />
         </div>
@@ -181,6 +206,7 @@ onMounted(() => {
           >
             <ReceiptLine
               :title="transaction.kind === 'transfer' ? '转账' : (transaction.categoryName ?? '未分类')"
+              :owner="all ? ledger.ownerLabel(transaction.memberId) || transaction.memberName : null"
               :account="
                 transaction.kind === 'transfer'
                   ? `${transaction.accountName ?? '—'} → ${transaction.toAccountName ?? '—'}`
@@ -193,15 +219,15 @@ onMounted(() => {
           </button>
         </div>
 
-        <BudgetReceipt :month="month" />
+        <BudgetReceipt v-if="all" :month="month" />
 
         <div
-          v-if="ledger.netWorthCents !== 0"
+          v-if="netWorth !== 0"
           class="flex items-baseline justify-between pt-3"
         >
-          <span class="machine">全部账户净资产</span>
+          <span class="machine">{{ scopeName }}账户净资产</span>
           <span class="num text-[0.8125rem] text-ink-soft">
-            {{ formatYuanWithSymbol(ledger.netWorthCents) }}
+            {{ formatYuanWithSymbol(netWorth) }}
           </span>
         </div>
       </template>

@@ -8,6 +8,7 @@ const props = defineProps<{
   /** 品名（分类名，或「转账」） */
   title: string
   /** 次级信息：账户。转账时是「转出 → 转入」。 */
+  owner?: string | null
   account?: string | null
   /** 次级信息：备注 */
   note?: string | null
@@ -23,9 +24,10 @@ const amountText = computed(() => {
   return props.kind === 'expense' ? `\u2212${magnitude}` : `+${magnitude}`
 })
 
-/** 说明行：账户在前，备注在后。两者都没有时整行不渲染。 */
+/** 说明行：按归属、账户、备注排列，忽略空项。 */
 const detail = computed(() => {
   const parts: string[] = []
+  if (props.owner) parts.push(props.owner)
   if (props.account) parts.push(props.account)
   if (props.note) parts.push(props.note)
   return parts.join(' · ')

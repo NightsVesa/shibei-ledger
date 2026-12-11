@@ -15,14 +15,14 @@ const props = defineProps<{ stats: StatsResponse }>()
 
 const ledger = useLedgerStore()
 /** 生存月数要用当月总预算；没设预算时由月度趋势兜底。 */
-const page = useBudgets(() => props.stats.month)
+const page = ledger.currentScope === 'all' ? useBudgets(() => props.stats.month) : null
 
 const indices = computed(() => consumerIndices({
   expenseCents: props.stats.totals.expenseCents,
   smallExpenseCents: props.stats.smallExpenseCents,
   expenseByCategory: props.stats.expenseByCategory,
-  netWorthCents: ledger.netWorthCents,
-  budgetCents: page.view.value?.overall?.amountCents ?? null,
+  netWorthCents: ledger.currentScope === 'all' ? ledger.netWorthCents : ledger.netWorthForScope(ledger.currentScope),
+  budgetCents: page?.view.value?.overall?.amountCents ?? null,
   monthlyTrend: props.stats.monthlyTrend,
   today: props.stats.today,
 }))
@@ -42,7 +42,7 @@ const rows = computed<Row[]>(() => [
   { key: 'engel', name: '恩格尔系数', hint: '餐饮 ÷ 总支出', reading: indices.value.engel },
   { key: 'hedonism', name: '享乐指数', hint: '（购物 + 娱乐）÷ 总支出', reading: indices.value.hedonism },
   { key: 'latte', name: '拿铁因子', hint: '单笔 ≤20 元合计 ÷ 总支出', reading: indices.value.latte },
-  { key: 'survival', name: '生存月数', hint: '净资产 ÷ 月总预算；没设预算时 ÷ 有账目月份的月均支出', reading: indices.value.survival },
+  { key: 'survival', name: '生存月数', hint: page ? '净资产 ÷ 月总预算；没设预算时 ÷ 有账目月份的月均支出' : '当前视角净资产 ÷ 有账目月份的月均支出', reading: indices.value.survival },
 ])
 </script>
 
@@ -84,7 +84,7 @@ const rows = computed<Row[]>(() => [
       <p class="machine mt-3 leading-relaxed" data-stats-comment>{{ comment }}</p>
     </template>
 
-    <p v-if="page.error.value" class="machine mt-3 flex flex-wrap items-center gap-2">
+    <p v-if="page?.error.value" class="machine mt-3 flex flex-wrap items-center gap-2">
       预算未能读取，生存月数按平均支出估算
       <button type="button" class="underline underline-offset-4" @click="page.load()">重试</button>
     </p>

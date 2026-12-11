@@ -9,7 +9,7 @@ import ReceiptTotal from '@/components/receipt/ReceiptTotal.vue'
 import { weekdayOfDateKey } from '@/lib/date'
 import type { DayGroupDto, TransactionDto } from '@shared/contracts'
 
-const props = defineProps<{ group: DayGroupDto }>()
+const props = defineProps<{ group: DayGroupDto; showOwner?: boolean }>()
 
 const emit = defineEmits<{ (e: 'pick', transaction: TransactionDto): void }>()
 
@@ -46,6 +46,7 @@ const dayIncome = computed(() => props.group.incomeCents)
       >
         <ReceiptLine
           :title="transaction.kind === 'transfer' ? '转账' : (transaction.categoryName ?? '未分类')"
+          :owner="showOwner ? (transaction.memberId === null ? '共同' : transaction.memberName) : null"
           :account="
             transaction.kind === 'transfer'
               ? `${transaction.accountName ?? '—'} → ${transaction.toAccountName ?? '—'}`

@@ -3,6 +3,7 @@
 import { computed, ref, watch } from 'vue'
 import DayReceipt from '@/components/DayReceipt.vue'
 import { ChevronDown } from '@lucide/vue'
+import ScopeSwitcher from '@/components/ScopeSwitcher.vue'
 import MonthSwitcher from '@/components/MonthSwitcher.vue'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
 import DisclosurePanel from '@/components/DisclosurePanel.vue'
@@ -18,6 +19,7 @@ import { useLedgerStore } from '@/stores/ledger'
 import { flattenToWeeks, buildCoverage, rollMetaText, type CoverageDay } from '@/lib/coverage'
 
 const ledger = useLedgerStore()
+if (typeof queries.members === 'function') void ledger.ensure()
 
 const month = ref(toMonthKey(new Date()))
 
@@ -28,19 +30,20 @@ const limit = ref(PAGE_SIZE)
 const page = useResource(
   async () => {
     const requested = month.value
+    const scope = ledger.currentScope
     const requestedLimit = limit.value
     const [list, summary] = await Promise.all([
-      queries.transactions({ month: requested, limit: requestedLimit }),
-      queries.summary(requested),
+      queries.transactions({ month: requested, limit: requestedLimit, owner: scope }),
+      queries.summary(requested, 0, scope),
     ])
-    return { month: requested, list, summary }
+    return { month: requested, scope, list, summary }
   },
   // 缓存键包含月份与加载条数。
-  () => `ledger:${month.value}:${limit.value}`,
+  () => `ledger:${month.value}:${limit.value}:${ledger.currentScope}`,
 )
 
 const current = computed(() =>
-  page.data.value !== null && page.data.value.month === month.value ? page.data.value : null,
+  page.data.value !== null && page.data.value.month === month.value && page.data.value.scope === ledger.currentScope ? page.data.value : null,
 )
 
 const loadingCurrent = computed(() => current.value === null && page.error.value === null)
@@ -116,7 +119,7 @@ function reload(): void {
 
 /** 切换月份时恢复默认加载条数。 */
 watch(
-  month,
+  [month, () => ledger.currentScope],
   () => {
     limit.value = PAGE_SIZE
     reload()
@@ -142,6 +145,11 @@ function showMore(): void {
       </h1>
       <MonthSwitcher v-model="month" />
     </header>
+    <ScopeSwitcher />
+    <button v-if="ledger.activeMembers.length <= 1 && ledger.currentScope !== 'all'" type="button"
+      class="machine mx-2 mb-3 py-1 underline" @click="ledger.setScope('all')">
+      {{ ledger.ownerLabel(ledger.currentScope) }} · 返回全部
+    </button>
 
     <!-- 骨架：与真实版面同形，加载完成后整页不会跳动 -->
     <template v-if="loadingCurrent">
@@ -324,6 +332,7 @@ function showMore(): void {
           :key="group.date"
           :id="`day-${group.date}`"
           :group="group"
+          :show-owner="ledger.currentScope === 'all'"
           @pick="openTxnSheetForEdit"
         />
       </TransitionGroup>
