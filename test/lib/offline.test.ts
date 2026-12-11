@@ -11,6 +11,10 @@ import { useSessionStore } from '@/stores/session'
 vi.mock('@/lib/api', async (original) => ({ ...await original<typeof import('@/lib/api')>(),
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } }))
 
+const members = ['我', 'TA'].map((name, index) => ({
+  name, id: String(index), archived: false, sortOrder: index, transactionCount: 0,
+}))
+
 const account: AccountDto = {
   ownerKind: 'unassigned', memberId: null, memberName: null,
   id: 'account', name: '现金', kind: 'cash', icon: 'Wallet', initialBalanceCents: 10000,
@@ -30,6 +34,7 @@ beforeEach(async () => {
   vi.mocked(api.delete).mockReset()
   await localDb.transaction('rw', localDb.tables, async () => {
     for (const table of localDb.tables) await table.clear()
+    await localDb.members.bulkPut(members)
     await localDb.accounts.put(account)
     await localDb.categories.put(category)
     await localDb.meta.bulkPut([{ key: 'session', value: 'test-session' }, { key: 'ready', value: 'ready' }])
@@ -39,6 +44,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 function server(items: TransactionDto[] = []) {
   vi.mocked(api.get).mockImplementation(async (path) => {
+    if (path === '/api/members') return { members, primaryMemberId: '0' }
     if (path === '/api/accounts') return { accounts: [account], netWorthCents: 10000 }
     if (path === '/api/categories') return { all: [category], tree: { expense: [], income: [] } }
     return { items, next: null, timeZone: 'Asia/Shanghai' }
@@ -227,4 +233,29 @@ test('无首次快照时拒绝记账，不把未落盘的数据当作已保存',
   await localDb.meta.delete('ready')
   await expect(queueTransaction('POST', input)).rejects.toThrow('首次同步')
   expect(await localDb.outbox.count()).toBe(0)
+})
+
+test('成员快照、离线多视角汇总、改名和队列归属一致', async () => {
+  const rows = []
+  for (const memberId of [undefined, '1', null]) {
+    rows.push((await queueTransaction('POST', { ...input, memberId })).transaction)
+  }
+  expect((await localDb.outbox.toArray()).map((c) => c.transaction.memberId)).toEqual(['0', '1', null])
+  expect((await localQueries.members())?.members.map((m) => m.transactionCount)).toEqual([1, 1])
+  await localDb.members.update('1', { name: '小贝' })
+  for (const owner of ['all', '1', 'shared']) {
+    const n = owner === 'all' ? 3 : 1
+    const summary = await localQueries.summary('2026-10', 5, owner)
+    expect(summary?.totals.expenseCents).toBe(2500 * n)
+    expect(summary?.recent).toHaveLength(n)
+    expect(summary?.ownerBreakdown?.length).toBe(n === 3 ? 3 : undefined)
+    expect((await localQueries.stats('2026-10', 6, owner))?.totals.count).toBe(n)
+    expect((await localQueries.transactions({ month: '2026-10', owner }))?.totalCount).toBe(n)
+    if (owner === '1') expect(summary?.recent[0]?.memberName).toBe('小贝')
+  }
+  server(rows)
+  for (const transaction of rows) vi.mocked(api.post).mockResolvedValueOnce({ transaction })
+  await syncOffline()
+  expect((await localDb.members.get('1'))?.name).toBe('TA')
+  expect(vi.mocked(api.post).mock.calls.map(([, body]) => (body as TransactionDto).memberId)).toEqual(['0', '1', null])
 })

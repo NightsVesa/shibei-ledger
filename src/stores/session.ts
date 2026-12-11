@@ -86,7 +86,10 @@ export const useSessionStore = defineStore('session', () => {
     await localDb.transaction('rw', localDb.tables, async () => {
       for (const table of localDb.tables) await table.clear()
     })
-    localStorage.removeItem('shibei.recurring.checked-on')
+    try {
+      localStorage.removeItem('shibei.device-member-id')
+      localStorage.removeItem('shibei.recurring.checked-on')
+    } catch { /* 禁用本地存储时仅清理内存与 IndexedDB。 */ }
   }
 
   function clearError(): void {

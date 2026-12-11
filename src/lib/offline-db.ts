@@ -1,8 +1,10 @@
 import Dexie, { type Table } from 'dexie'
-import type { AccountDto, CategoryDto, TransactionDto } from '@shared/contracts'
+import type { MemberDto, AccountDto, CategoryDto, TransactionDto } from '@shared/contracts'
 
 export interface PendingChange {
   sequence?: number
+  /** v1 快照离线期间尚不知道主成员 ID。 */
+  legacyOwner?: boolean
   id: string
   method: 'POST' | 'PATCH' | 'DELETE'
   transaction: TransactionDto
@@ -17,6 +19,7 @@ export interface LocalMeta {
 
 /** 账目与待同步队列分开存储；服务器快照永远不会覆盖本机待同步操作。 */
 export class LedgerDatabase extends Dexie {
+  members!: Table<MemberDto, string>
   accounts!: Table<AccountDto, string>
   categories!: Table<CategoryDto, string>
   transactions!: Table<TransactionDto, string>
@@ -28,6 +31,10 @@ export class LedgerDatabase extends Dexie {
     super(name)
     this.version(1).stores({
       accounts: 'id', categories: 'id', transactions: 'id, occurredOn',
+      outbox: '++sequence, id', meta: 'key', resources: 'key',
+    })
+    this.version(2).stores({
+      members: 'id', accounts: 'id', categories: 'id', transactions: 'id, occurredOn, memberId',
       outbox: '++sequence, id', meta: 'key', resources: 'key',
     })
   }

@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import type {
   AccountDto, CategoryDto, AccountsResponse, BudgetsResponse, CategoriesResponse, DayGroupDto,
-  MonthTotalsDto, SummaryResponse, TransactionDto, TransactionListResponse,
+  MemberDto, MembersResponse, MonthTotalsDto, SummaryResponse, TransactionDto, TransactionListResponse,
 } from '@shared/contracts'
 import { buildStats } from '@shared/stats'
 import { monthRange } from '@shared/period'
@@ -18,12 +18,16 @@ export const offlineReady = ref(false)
 let inFlight: Promise<void> | null = null
 let syncRequested = false
 
-interface LocalData { accounts: AccountDto[]; categories: CategoryDto[]; transactions: TransactionDto[]; today: string }
+interface LocalData { members: MemberDto[]; primaryMemberId?: string; accounts: AccountDto[]; categories: CategoryDto[]; transactions: TransactionDto[]; today: string }
 
 export async function offlineData(): Promise<LocalData | null> {
   return localDb.transaction('r', localDb.tables, async () => {
     if (!await localDb.meta.get('ready')) return null
-    const accounts = await localDb.accounts.toArray()
+    const members = (await localDb.members.toArray()).sort((a, b) => a.sortOrder - b.sortOrder)
+    const primaryMemberId = (await localDb.meta.get('primaryMemberId'))?.value ?? members.find((m) => !m.archived)?.id
+    const accounts = (await localDb.accounts.toArray()).map((row) => ({
+      ...row, memberName: members.find((m) => m.id === row.memberId)?.name ?? null,
+    }))
     const categories = await localDb.categories.toArray()
     const items = new Map((await localDb.transactions.toArray()).map((item) => [item.id, item]))
     for (const change of await localDb.outbox.orderBy('sequence').toArray()) {
@@ -31,20 +35,21 @@ export async function offlineData(): Promise<LocalData | null> {
       else items.set(change.id, change.transaction)
     }
     // 名称取当前分类和账户，避免改名后本机显示旧名称。
-    const transactions = [...items.values()].map((item) => decorate(item, accounts, categories))
+    const transactions = [...items.values()].map((item) => decorate(item, accounts, categories, members))
       .sort((a, b) => b.occurredOn.localeCompare(a.occurredOn)
         || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
     const timeZone = (await localDb.meta.get('timeZone'))?.value ?? 'Asia/Shanghai'
     const today = new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date())
-    return { accounts, categories, transactions, today }
+    return { members, primaryMemberId, accounts, categories, transactions, today }
   })
 }
 
-function decorate(item: TransactionDto, accounts: LocalData['accounts'], categories: LocalData['categories']): TransactionDto {
+function decorate(item: TransactionDto, accounts: LocalData['accounts'], categories: LocalData['categories'], members: MemberDto[]): TransactionDto {
   const category = categories.find((row) => row.id === item.categoryId)
   const parent = categories.find((row) => row.id === category?.parentId)
   return {
-    ...item, categoryName: category?.name ?? null,
+    ...item, memberName: members.find((m) => m.id === item.memberId)?.name ?? null,
+    categoryName: category?.name ?? null,
     parentCategoryId: parent?.id ?? null, parentCategoryName: parent?.name ?? null,
     categoryIcon: parent?.icon ?? category?.icon ?? null,
     accountName: accounts.find((row) => row.id === item.accountId)?.name ?? null,
@@ -58,7 +63,34 @@ function totals(items: TransactionDto[]): MonthTotalsDto {
   return { expenseCents, incomeCents, balanceCents: incomeCents - expenseCents, count: items.length }
 }
 
+function matchesOwner(row: TransactionDto, owner = 'all') {
+  return owner === 'all' || row.memberId === (owner === 'shared' ? null : owner)
+}
+
+function scopedStats(data: LocalData, month: string, months: number, owner: string) {
+  return buildStats(data.transactions.filter((row) => matchesOwner(row, owner)).map((row) => ({
+    memberId: row.memberId, memberName: row.memberName,
+    month: row.occurredOn.slice(0, 7), date: row.occurredOn, kind: row.kind,
+    categoryId: row.parentCategoryId ?? row.categoryId,
+    categoryName: row.parentCategoryName ?? row.categoryName, categoryIcon: row.categoryIcon,
+    amountCents: row.amountCents, count: 1, maximumCents: row.amountCents,
+    smallCents: row.kind === 'expense' && row.amountCents <= 2000 ? row.amountCents : 0,
+  })), month, months, data.today, { includeOwnerBreakdown: owner === 'all' && data.members.length > 0, members: data.members })
+}
+
 export const localQueries = {
+  async members() {
+    const data = await offlineData()
+    if (!data) return null
+    const counts = new Map<string, number>()
+    for (const row of data.transactions) {
+      if (row.memberId) counts.set(row.memberId, (counts.get(row.memberId) ?? 0) + 1)
+    }
+    return {
+      primaryMemberId: data.primaryMemberId,
+      members: data.members.map((m) => ({ ...m, transactionCount: counts.get(m.id) ?? 0 })),
+    }
+  },
   async accounts(): Promise<AccountsResponse | null> {
     const data = await offlineData()
     if (!data) return null
@@ -74,7 +106,7 @@ export const localQueries = {
       }
       return { ...account, balanceCents, transactionCount }
     })
-    return { accounts, netWorthCents: accounts.reduce((sum, row) => sum + (row.includeInNetWorth ? row.balanceCents : 0), 0) }
+    return { accounts, netWorthCents: accounts.reduce((sum, row) => sum + (!row.archived && row.includeInNetWorth ? row.balanceCents : 0), 0) }
   },
   async categories(): Promise<CategoriesResponse | null> {
     const data = await offlineData()
@@ -87,30 +119,25 @@ export const localQueries = {
         .sort((a, b) => a.sortOrder - b.sortOrder) }))
     return { all: data.categories, tree: { expense: nodes('expense'), income: nodes('income') } }
   },
-  async stats(month: string, months: number) {
+  async stats(month: string, months: number, owner = 'all') {
     const data = await offlineData()
     if (!data) return null
-    return buildStats(data.transactions.map((row) => ({
-      month: row.occurredOn.slice(0, 7), date: row.occurredOn, kind: row.kind,
-      categoryId: row.parentCategoryId ?? row.categoryId,
-      categoryName: row.parentCategoryName ?? row.categoryName, categoryIcon: row.categoryIcon,
-      amountCents: row.amountCents, count: 1, maximumCents: row.amountCents,
-      smallCents: row.kind === 'expense' && row.amountCents <= 2000 ? row.amountCents : 0,
-    })), month, months, data.today)
+    return scopedStats(data, month, months, owner)
   },
-  async summary(month: string, recent: number): Promise<SummaryResponse | null> {
-    const stats = await localQueries.stats(month, 2)
-    if (!stats) return null
-    const data = (await offlineData())!
+  async summary(month: string, recent: number, owner = 'all'): Promise<SummaryResponse | null> {
+    const data = await offlineData()
+    if (!data) return null
+    const stats = scopedStats(data, month, 2, owner)
     return { month, from: stats.from, to: stats.to, totals: stats.totals,
+      ownerBreakdown: stats.ownerBreakdown,
       averageDailyExpenseCents: stats.averageDailyExpenseCents,
-      recent: data.transactions.filter((row) => row.occurredOn.startsWith(month)).slice(0, recent) }
+      recent: data.transactions.filter((row) => row.occurredOn.startsWith(month) && matchesOwner(row, owner)).slice(0, recent) }
   },
-  async transactions(params: { month?: string; from?: string; to?: string; categoryId?: string; accountId?: string; limit?: number }): Promise<TransactionListResponse | null> {
+  async transactions(params: { owner?: string; month?: string; from?: string; to?: string; categoryId?: string; accountId?: string; limit?: number }): Promise<TransactionListResponse | null> {
     const data = await offlineData()
     if (!data) return null
     const { from, to } = params.from && params.to ? { from: params.from, to: params.to } : monthRange(params.month ?? data.today.slice(0, 7))
-    const all = data.transactions.filter((row) => row.occurredOn >= from && row.occurredOn <= to
+    const all = data.transactions.filter((row) => row.occurredOn >= from && row.occurredOn <= to && matchesOwner(row, params.owner)
       && (!params.categoryId || row.categoryId === params.categoryId || row.parentCategoryId === params.categoryId)
       && (!params.accountId || row.accountId === params.accountId || row.toAccountId === params.accountId))
     const limit = params.limit ?? 500
@@ -158,21 +185,24 @@ export async function queueTransaction(method: PendingChange['method'], input?: 
         id, kind: 'expense', amountCents: 0, occurredOn: data.today, note: '',
         categoryId: null, categoryName: null, parentCategoryId: null, parentCategoryName: null,
         categoryIcon: null, accountId: null, accountName: null, toAccountId: null, toAccountName: null,
-        memberId: null, memberName: null,
+        memberName: null,
         recurringRuleId: null, createdAt: new Date().toISOString(), ...existing, ...input,
-      }, data.accounts, data.categories)
+        memberId: input?.memberId !== undefined ? input.memberId
+          : existing ? existing.memberId : data.primaryMemberId ?? null,
+      }, data.accounts, data.categories, data.members)
       const pending = await localDb.outbox.where('id').equals(id).sortBy('sequence')
+      const legacyOwner = !data.members.length && input?.memberId == null
       const rejected = pending.some((change) => change.errorStatus === 400 || change.errorStatus === 422
         || (method === 'DELETE' && change.errorStatus === 404))
       if (rejected && method !== 'POST') {
         // 新操作使用新序号，在途旧请求即使成功也不能删除这次修正。
         await localDb.outbox.bulkDelete(pending.map((change) => change.sequence!))
         if (method === 'PATCH' && pending[0]?.method === 'POST') {
-          await localDb.outbox.add({ id, method: 'POST', transaction: result })
+          await localDb.outbox.add({ id, method: 'POST', transaction: result, legacyOwner })
           // 旧创建请求可能已成功但响应丢失；随后 PATCH 确保修正后的值真正落库。
         }
       }
-      await localDb.outbox.add({ id, method, transaction: result })
+      await localDb.outbox.add({ id, method, transaction: result, legacyOwner })
     })
   } catch (error) {
     if (error instanceof ApiError) throw error
@@ -229,6 +259,8 @@ async function performSync(nativeLock = false): Promise<void> {
       if (!change) break
       const row = change.transaction
       const body = {
+        // v1 队列没有归属字段，服务端创建时回退主成员，修改时保留原值。
+        memberId: change.legacyOwner ? undefined : row.memberId,
         id: change.id, kind: row.kind, amountCents: row.amountCents, occurredOn: row.occurredOn,
         categoryId: row.categoryId, accountId: row.accountId, toAccountId: row.toAccountId, note: row.note,
       }
@@ -252,7 +284,8 @@ async function performSync(nativeLock = false): Promise<void> {
     }
 
     // 下载完整后一次性替换，断网或分页失败时保留上次完整快照。
-    const [accounts, categories] = await Promise.all([
+    const [memberData, accounts, categories] = await Promise.all([
+      api.get<MembersResponse>('/api/members'),
       api.get<AccountsResponse>('/api/accounts'), api.get<CategoriesResponse>('/api/categories'),
     ])
     const transactions: TransactionDto[] = []
@@ -267,8 +300,11 @@ async function performSync(nativeLock = false): Promise<void> {
       after = page.next
       timeZone = page.timeZone
     } while (after)
-    await localDb.transaction('rw', localDb.meta, localDb.accounts, localDb.categories, localDb.transactions, async () => {
+    await localDb.transaction('rw', [localDb.meta, localDb.members, localDb.accounts, localDb.categories, localDb.transactions], async () => {
       if ((await localDb.meta.get('session'))?.value !== session) throw new Error('session changed')
+      await localDb.members.clear()
+      await localDb.members.bulkPut(memberData.members)
+      await localDb.meta.put({ key: 'primaryMemberId', value: memberData.primaryMemberId })
       await localDb.accounts.clear()
       await localDb.categories.clear()
       await localDb.transactions.clear()

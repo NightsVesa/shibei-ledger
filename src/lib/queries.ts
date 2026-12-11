@@ -4,6 +4,7 @@ import { localDb } from '@/lib/offline-db'
 import { localQueries, onlineMutation, queueTransaction } from '@/lib/offline'
 import type { AiProtocol, RecurrenceFrequency, TransactionKind } from '@shared/domain'
 import type {
+  MemberDto, MembersResponse,
   AccountDto,
   AccountsResponse,
   AiChannelDto,
@@ -21,6 +22,7 @@ import type {
 } from '@shared/contracts'
 
 export interface TransactionInput {
+  memberId?: string | null
   kind: TransactionKind
   amountCents: number
   occurredOn: string
@@ -31,6 +33,8 @@ export interface TransactionInput {
 }
 
 export interface AccountInput {
+  ownerKind?: AccountDto['ownerKind']
+  memberId?: string | null
   name: string
   kind: AccountDto['kind']
   icon?: string
@@ -39,6 +43,7 @@ export interface AccountInput {
 }
 
 export interface CategoryInput {
+  defaultShared?: boolean
   name: string
   kind: CategoryDto['kind']
   parentId?: string | null
@@ -56,6 +61,7 @@ function clean(input: object): Record<string, unknown> {
 
 /** 周期规则输入，界面须根据频率填写对应日期字段。 */
 export interface RecurringInput {
+  memberId?: string | null
   kind: TransactionKind
   amountCents: number
   categoryId?: string | null
@@ -97,11 +103,18 @@ export interface AiChannelTestInput {
 export const queries = {
   session: () => api.get<{ authenticated: boolean }>('/api/auth/session'),
 
-  summary: (month: string, recent = 0) =>
-    localQueries.summary(month, recent).then((local) => local ?? api.get<SummaryResponse>(`/api/summary?month=${month}&recent=${recent}`)),
+  members: () => localQueries.members().then((local) => local ?? api.get<MembersResponse>('/api/members')),
+  createMember: (input: { name: string }) =>
+    onlineMutation(api.post<{ member: MemberDto }>('/api/members', input)),
+  updateMember: (id: string, input: Partial<Pick<MemberDto, 'name' | 'sortOrder' | 'archived'>>) =>
+    onlineMutation(api.patch<{ member: MemberDto }>(`/api/members/${id}`, clean(input))),
+  deleteMember: (id: string) => onlineMutation(api.delete<{ ok: true }>(`/api/members/${id}`)),
 
-  stats: (month: string, months = 6) =>
-    localQueries.stats(month, months).then((local) => local ?? api.get<StatsResponse>(`/api/stats?month=${month}&months=${months}`)),
+  summary: (month: string, recent = 0, owner = 'all') =>
+    localQueries.summary(month, recent, owner).then((local) => local ?? api.get<SummaryResponse>(`/api/summary?month=${month}&recent=${recent}&owner=${encodeURIComponent(owner)}`)),
+
+  stats: (month: string, months = 6, owner = 'all') =>
+    localQueries.stats(month, months, owner).then((local) => local ?? api.get<StatsResponse>(`/api/stats?month=${month}&months=${months}&owner=${encodeURIComponent(owner)}`)),
 
   budgets: async (month: string) => {
     if (navigator.onLine) {
@@ -136,6 +149,7 @@ export const queries = {
 
   /** 把该发生的周期账补出来。幂等，可以放心重复调。 */
   transactions: (params: {
+    owner?: string
     month?: string
     from?: string
     to?: string
@@ -173,7 +187,7 @@ export const queries = {
   createCategory: (input: CategoryInput) =>
     onlineMutation(api.post<{ category: CategoryDto }>('/api/categories', clean(input))),
 
-  updateCategory: (id: string, input: { name?: string; icon?: string | null; archived?: boolean }) =>
+  updateCategory: (id: string, input: { defaultShared?: boolean; name?: string; icon?: string | null; archived?: boolean }) =>
     onlineMutation(api.patch<{ category: CategoryDto }>(`/api/categories/${id}`, clean(input))),
 
   deleteCategory: (id: string) => onlineMutation(api.delete<{ ok: true }>(`/api/categories/${id}`)),

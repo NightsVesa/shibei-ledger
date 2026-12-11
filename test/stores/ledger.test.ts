@@ -2,11 +2,13 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
+const membersMock = vi.fn()
 const accountsMock = vi.fn()
 const categoriesMock = vi.fn()
 
 vi.mock('@/lib/queries', () => ({
   queries: {
+    members: () => membersMock(),
     accounts: () => accountsMock(),
     categories: () => categoriesMock(),
   },
@@ -63,6 +65,7 @@ const categoriesResponse = (names: string[]) => ({
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  membersMock.mockReset().mockResolvedValue({ members: [] })
   accountsMock.mockReset()
   categoriesMock.mockReset()
 })
@@ -243,4 +246,31 @@ describe('派生状态', () => {
     ledger.touch()
     expect(ledger.revision).toBe(2)
   })
+})
+
+test('记住本机成员，归档时回退，分视角只计对应的有效账户', async () => {
+  const members = [{ id: 'a', name: '我' }, { id: 'b', name: 'TA' }]
+  membersMock.mockResolvedValue({ members })
+  accountsMock.mockResolvedValue({ accounts: [
+    { ...account('1', '现金'), ownerKind: 'unassigned', balanceCents: 10 },
+    { ...account('2', '卡'), ownerKind: 'member', memberId: 'a', balanceCents: 30 },
+    { ...account('3', '家用'), ownerKind: 'shared', balanceCents: 40 },
+    { ...account('4', '旧卡'), ownerKind: 'shared', archived: true, balanceCents: 50 },
+  ], netWorthCents: 80 })
+  categoriesMock.mockResolvedValue(categoriesResponse([]))
+  const ledger = useLedgerStore()
+  await ledger.ensure()
+  ledger.setDeviceMember('b')
+  expect(localStorage.getItem('shibei.device-member-id')).toBe('b')
+  expect(ledger.netWorthForScope('all')).toBe(80)
+  expect(ledger.netWorthForScope('shared')).toBe(40)
+  expect(ledger.netWorthForScope('a')).toBe(30)
+  ledger.setScope('b')
+  membersMock.mockResolvedValue({ members: [members[0], { ...members[1], archived: true }] })
+  await ledger.refresh()
+  expect(ledger.deviceMemberId).toBe('a')
+  expect(ledger.ownerLabel('b')).toBe('TA')
+  ledger.reset()
+  expect(ledger.currentScope).toBe('all')
+  expect(ledger.members).toEqual([])
 })

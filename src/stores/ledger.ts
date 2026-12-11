@@ -4,9 +4,42 @@ import { computed, ref } from 'vue'
 import { ApiError } from '@/lib/api'
 import { queries } from '@/lib/queries'
 import { clearResourceCache } from '@/lib/resource-cache'
-import type { AccountDto, CategoryDto, CategoryTreeDto } from '@shared/contracts'
+import type { LedgerScope } from '@shared/domain'
+import type { MemberDto, AccountDto, CategoryDto, CategoryTreeDto } from '@shared/contracts'
 
 export const useLedgerStore = defineStore('ledger', () => {
+  const members = ref<MemberDto[]>([])
+  const activeMembers = computed(() => members.value.filter((m) => !m.archived))
+  const memberById = computed(() => new Map(members.value.map((m) => [m.id, m])))
+  const currentScope = ref<LedgerScope>('all')
+  const deviceMemberId = ref<string | null>(null)
+  const deviceKey = 'shibei.device-member-id'
+
+  function setDeviceMember(id: string | null) {
+    deviceMemberId.value = activeMembers.value.find((m) => m.id === id)?.id ?? activeMembers.value[0]?.id ?? null
+    try {
+      if (deviceMemberId.value) localStorage.setItem(deviceKey, deviceMemberId.value)
+      else localStorage.removeItem(deviceKey)
+    } catch { /* 禁用本地存储时保留本次会话选择。 */ }
+  }
+
+  function setScope(scope: LedgerScope) {
+    currentScope.value = scope === 'shared' || memberById.value.has(scope) ? scope : 'all'
+  }
+
+  function ownerLabel(id: string | null) {
+    if (id === null || id === 'shared') return '共同'
+    return memberById.value.get(id)?.name ?? ''
+  }
+
+  function netWorthForScope(scope: LedgerScope) {
+    return activeAccounts.value.reduce((sum, row) => {
+      const matches = scope === 'all' || (scope === 'shared'
+        ? row.ownerKind === 'shared' : row.ownerKind === 'member' && row.memberId === scope)
+      return sum + (matches && row.includeInNetWorth ? row.balanceCents : 0)
+    }, 0)
+  }
+
   const accounts = ref<AccountDto[]>([])
   const categories = ref<CategoryDto[]>([])
   const tree = ref<CategoryTreeDto>({ expense: [], income: [] })
@@ -54,11 +87,17 @@ export const useLedgerStore = defineStore('ledger', () => {
       loading.value = true
       error.value = null
       try {
-        const [accountData, categoryData] = await Promise.all([
+        const [accountData, categoryData, memberData] = await Promise.all([
           queries.accounts(),
           queries.categories(),
+          queries.members(),
         ])
         if (mine !== generation) return
+        members.value = memberData.members
+        let preferred = deviceMemberId.value
+        try { preferred = localStorage.getItem(deviceKey) ?? preferred } catch { /* 仅使用内存 */ }
+        setDeviceMember(preferred)
+        setScope(currentScope.value)
         accounts.value = accountData.accounts
         netWorthCents.value = accountData.netWorthCents
         categories.value = categoryData.all
@@ -96,6 +135,9 @@ export const useLedgerStore = defineStore('ledger', () => {
     // 递增代次，防止在途响应恢复已清空的数据。
     generation += 1
     inFlight = null
+    members.value = []
+    deviceMemberId.value = null
+    currentScope.value = 'all'
     accounts.value = []
     categories.value = []
     tree.value = { expense: [], income: [] }
@@ -106,6 +148,8 @@ export const useLedgerStore = defineStore('ledger', () => {
   }
 
   return {
+    members, activeMembers, memberById, currentScope, deviceMemberId,
+    setScope, setDeviceMember, ownerLabel, netWorthForScope,
     accounts,
     categories,
     tree,
