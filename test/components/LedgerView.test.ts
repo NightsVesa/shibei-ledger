@@ -14,6 +14,7 @@ function transaction(date: string, kind: 'expense' | 'income', amountCents: numb
   return { id: date, kind, amountCents, occurredOn: date, note: '', categoryId: null,
     categoryName: null, parentCategoryId: null, parentCategoryName: null, categoryIcon: null,
     accountId: null, accountName: null, toAccountId: null, toAccountName: null,
+    memberId: null, memberName: null,
     recurringRuleId: null, createdAt: `${date}T00:00:00Z` }
 }
 

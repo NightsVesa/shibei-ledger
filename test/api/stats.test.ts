@@ -24,6 +24,57 @@ const groups = [
   group('2026-03-20', 'expense', 2500),
 ]
 
+describe('成员汇总', () => {
+  const a = { memberId: 'a', memberName: '我' }
+  const b = { memberId: 'b', memberName: 'TA' }
+  const shared = { memberId: null, memberName: null }
+
+  test('按月互斥汇总，收支各自计算占比，转账只计笔数', () => {
+    const stats = buildStats([
+      group('2026-02-28', 'expense', 5000, a),
+      group('2026-03-01', 'expense', 200, { ...a, count: 2 }),
+      group('2026-03-01', 'expense', 500, b),
+      group('2026-03-02', 'expense', 300, shared),
+      group('2026-03-02', 'income', 1500, a),
+      group('2026-03-03', 'income', 500, shared),
+      group('2026-03-04', 'transfer', 90000, b),
+    ], '2026-03', 6, '2026-03-15')
+    const items = stats.ownerBreakdown!
+    expect(items).toEqual([
+      { ownerKey: 'b', label: 'TA', expenseCents: 500, incomeCents: 0, balanceCents: -500,
+        expenseShare: 0.5, incomeShare: 0, count: 2 },
+      { ownerKey: 'shared', label: '共同', expenseCents: 300, incomeCents: 500, balanceCents: 200,
+        expenseShare: 0.3, incomeShare: 0.25, count: 2 },
+      { ownerKey: 'a', label: '我', expenseCents: 200, incomeCents: 1500, balanceCents: 1300,
+        expenseShare: 0.2, incomeShare: 0.75, count: 3 },
+    ])
+    for (const key of ['expenseCents', 'incomeCents', 'balanceCents', 'count'] as const) {
+      expect(items.reduce((sum, item) => sum + item[key], 0)).toBe(stats.totals[key])
+    }
+    for (const key of ['expenseShare', 'incomeShare'] as const) {
+      expect(items.reduce((sum, item) => sum + item[key], 0)).toBeCloseTo(1)
+    }
+  })
+
+  test('无支出时占比为零，空月显式请求仍列出活跃成员与共同', () => {
+    const stats = buildStats([group('2026-03-01', 'income', 100, shared)], '2026-03', 6, '2026-03-15')
+    expect(stats.ownerBreakdown).toMatchObject([{ ownerKey: 'shared', expenseShare: 0, incomeShare: 1 }])
+    const empty = buildStats([], '2026-03', 6, '2026-03-15', {
+      members: [{ id: 'a', name: '我', archived: false }, { id: 'b', name: 'TA', archived: true }],
+    })
+    expect(empty.ownerBreakdown).toMatchObject([
+      { ownerKey: 'a', expenseShare: 0, incomeShare: 0, count: 0 },
+      { ownerKey: 'shared', expenseShare: 0, incomeShare: 0, count: 0 },
+    ])
+  })
+
+  test('旧分组及显式关闭对比的单人视角不附带汇总', () => {
+    expect(buildStats(groups, '2026-03', 6, '2026-03-15')).not.toHaveProperty('ownerBreakdown')
+    expect(buildStats([group('2026-03-01', 'income', 100, a)], '2026-03', 6, '2026-03-15',
+      { includeOwnerBreakdown: false })).not.toHaveProperty('ownerBreakdown')
+  })
+})
+
 describe('统计聚合', () => {
   test('月合计保留未来账目，转账只计笔数，不影响收支和最大单笔', () => {
     const stats = buildStats(groups, '2026-03', 6, '2026-03-15')

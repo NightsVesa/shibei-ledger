@@ -24,6 +24,7 @@ function txn(id: string, amountCents: number, kind: TransactionDto['kind'] = 'ex
     accountName: '微信钱包',
     toAccountId: kind === 'transfer' ? 'a2' : null,
     toAccountName: kind === 'transfer' ? '支付宝' : null,
+    memberId: null, memberName: null,
     recurringRuleId: null,
     createdAt: '2026-10-14T02:00:00.000Z',
   }

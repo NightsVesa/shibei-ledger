@@ -3,6 +3,18 @@
 export const ACCOUNT_KINDS = ['cash', 'debit', 'credit', 'ewallet', 'investment', 'other'] as const
 export type AccountKind = (typeof ACCOUNT_KINDS)[number]
 
+export const ACCOUNT_OWNER_KINDS = ['unassigned', 'member', 'shared'] as const
+export type AccountOwnerKind = (typeof ACCOUNT_OWNER_KINDS)[number]
+export const ACCOUNT_OWNER_KIND_LABELS: Record<AccountOwnerKind, string> = {
+  unassigned: '不限',
+  member: '成员',
+  shared: '共同',
+}
+
+export const LEDGER_ALL_SCOPE = 'all'
+export const LEDGER_SHARED_SCOPE = 'shared'
+export type LedgerScope = typeof LEDGER_ALL_SCOPE | typeof LEDGER_SHARED_SCOPE | (string & {})
+
 export const TRANSACTION_KINDS = ['expense', 'income', 'transfer'] as const
 export type TransactionKind = (typeof TRANSACTION_KINDS)[number]
 

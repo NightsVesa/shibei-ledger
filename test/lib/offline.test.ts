@@ -12,11 +12,12 @@ vi.mock('@/lib/api', async (original) => ({ ...await original<typeof import('@/l
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } }))
 
 const account: AccountDto = {
+  ownerKind: 'unassigned', memberId: null, memberName: null,
   id: 'account', name: '现金', kind: 'cash', icon: 'Wallet', initialBalanceCents: 10000,
   balanceCents: 10000, includeInNetWorth: true, sortOrder: 0, archived: false, transactionCount: 0,
 }
 const category: CategoryDto = { id: 'food', name: '餐饮', kind: 'expense', parentId: null,
-  icon: 'Utensils', sortOrder: 0, isSystem: false, archived: false }
+  icon: 'Utensils', sortOrder: 0, isSystem: false, defaultShared: false, archived: false }
 const input = { kind: 'expense' as const, amountCents: 2500, occurredOn: '2026-10-15', categoryId: 'food', accountId: 'account' }
 
 beforeEach(async () => {

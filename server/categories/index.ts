@@ -45,9 +45,10 @@ export function buildTree(all: CategoryDto[]): { expense: CategoryNodeDto[]; inc
         name: root.name,
         icon: root.icon,
         isSystem: root.isSystem,
+        defaultShared: root.defaultShared,
         children: all
           .filter((c) => c.parentId !== null && c.kind === kind && rootOf(c).id === root.id)
-          .map((child) => ({ id: child.id, name: child.name, isSystem: child.isSystem })),
+          .map((child) => ({ id: child.id, name: child.name, isSystem: child.isSystem, defaultShared: child.defaultShared })),
       }))
 
   return { expense: build('expense'), income: build('income') }

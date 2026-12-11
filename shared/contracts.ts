@@ -1,7 +1,29 @@
 /** 前后端共用的接口类型，仅包含类型定义。 */
-import type { AccountKind, AiProtocol, CategoryKind, RecurrenceFrequency, TransactionKind } from './domain.ts'
+import type { AccountKind, AccountOwnerKind, AiProtocol, CategoryKind, RecurrenceFrequency, TransactionKind } from './domain.ts'
+
+export interface MemberDto {
+  id: string
+  name: string
+  sortOrder: number
+  archived: boolean
+  transactionCount: number
+}
+
+export interface MembersResponse {
+  members: MemberDto[]
+}
+
+export interface OwnerBreakdownItemDto extends MonthTotalsDto {
+  ownerKey: 'shared' | string
+  label: string
+  expenseShare: number
+  incomeShare: number
+}
 
 export interface AccountDto {
+  ownerKind: AccountOwnerKind
+  memberId: string | null
+  memberName: string | null
   id: string
   name: string
   kind: AccountKind
@@ -27,6 +49,7 @@ export interface CategoryDto {
   sortOrder: number
   /** 预置分类：可改名可归档，但界面上会标注「内置」 */
   isSystem: boolean
+  defaultShared: boolean
   archived: boolean
 }
 
@@ -40,6 +63,7 @@ export interface CategoryNodeDto {
   name: string
   icon: string | null
   isSystem: boolean
+  defaultShared: boolean
   children: CategoryChildDto[]
 }
 
@@ -47,9 +71,12 @@ export interface CategoryChildDto {
   id: string
   name: string
   isSystem: boolean
+  defaultShared: boolean
 }
 
 export interface TransactionDto {
+  memberId: string | null
+  memberName: string | null
   id: string
   kind: TransactionKind
   amountCents: number
@@ -104,6 +131,7 @@ export interface TransactionListResponse {
 }
 
 export interface SummaryResponse {
+  ownerBreakdown?: OwnerBreakdownItemDto[]
   month: string
   from: string
   to: string
@@ -174,6 +202,7 @@ export interface StatsComparisonDto {
 }
 
 export interface StatsResponse {
+  ownerBreakdown?: OwnerBreakdownItemDto[]
   month: string
   from: string
   to: string
@@ -228,6 +257,8 @@ export interface BudgetsResponse {
 // 周期记账
 
 export interface RecurringRuleDto {
+  memberId: string | null
+  memberName: string | null
   id: string
   kind: TransactionKind
   amountCents: number
@@ -287,6 +318,9 @@ export interface CronRunResponse {
 
 /** POST /api/transactions/ocr 的解析明细 */
 export interface OcrTransactionParsedDto {
+  memberId?: string | null
+  ownerLabel?: string
+  ownerSource?: 'explicit' | 'shared_account' | 'shared_category' | 'member_account' | 'default_member' | 'primary_member'
   kind: TransactionKind
   amountCents: number
   occurredOn: string
@@ -358,6 +392,12 @@ export type ApiErrorCode =
   // 数据冲突与引用
   | 'conflict'
   | 'in_use'
+  | 'member_not_found'
+  | 'member_in_use'
+  | 'last_active_member'
+  | 'duplicate_member'
+  | 'invalid_owner'
+  | 'member_limit_reached'
   | 'account_in_use'
   | 'category_in_use'
   | 'system_category'

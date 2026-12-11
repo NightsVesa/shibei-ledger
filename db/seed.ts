@@ -6,10 +6,11 @@ import {
   ACCOUNTS,
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
+  MEMBERS,
   childKey,
   type SeedCategory,
 } from './seed-data.ts'
-import { accounts, categories } from './schema.ts'
+import { accounts, categories, members } from './schema.ts'
 
 // 配置在首次延迟数据库读取前载入。
 if (!process.env.DATABASE_URL && existsSync('.env.local')) {
@@ -22,6 +23,26 @@ interface Counters {
 }
 
 // 
+
+async function seedMembers(): Promise<Counters> {
+  const existing = await db()
+    .select({ id: members.id, seedKey: members.seedKey, sortOrder: members.sortOrder })
+    .from(members)
+    .where(isNotNull(members.seedKey))
+  const counters = { inserted: 0, updated: 0 }
+  for (const seed of MEMBERS) {
+    const current = existing.find((row) => row.seedKey === seed.seedKey)
+    if (!current) {
+      const rows = await db().insert(members).values(seed).onConflictDoNothing().returning({ id: members.id })
+      counters.inserted += rows.length
+    } else if (current.sortOrder !== seed.sortOrder) {
+      await db().update(members).set({ sortOrder: seed.sortOrder, updatedAt: new Date() })
+        .where(eq(members.id, current.id))
+      counters.updated += 1
+    }
+  }
+  return counters
+}
 
 async function seedAccounts(): Promise<Counters> {
   const existing = await db()
@@ -157,17 +178,19 @@ async function seedCategories(): Promise<Counters> {
 
 /** 刷新查询优化器统计信息，不修改业务数据。 */
 async function analyze(): Promise<void> {
-  await sql()`analyze accounts, categories, transactions, recurring_rules, budgets`
+  await sql()`analyze members, accounts, categories, transactions, recurring_rules, budgets`
 }
 
+const memberCounters = await seedMembers()
 const accountCounters = await seedAccounts()
 const categoryCounters = await seedCategories()
 await analyze()
 
-const inserted = accountCounters.inserted + categoryCounters.inserted
-const updated = accountCounters.updated + categoryCounters.updated
+const inserted = memberCounters.inserted + accountCounters.inserted + categoryCounters.inserted
+const updated = memberCounters.updated + accountCounters.updated + categoryCounters.updated
 
 console.log('')
+console.log(`  成员    新增 ${memberCounters.inserted}  更新 ${memberCounters.updated}`)
 console.log(`  账户    新增 ${accountCounters.inserted}  更新 ${accountCounters.updated}`)
 console.log(`  分类    新增 ${categoryCounters.inserted}  更新 ${categoryCounters.updated}`)
 console.log('')

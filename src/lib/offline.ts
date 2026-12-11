@@ -158,6 +158,7 @@ export async function queueTransaction(method: PendingChange['method'], input?: 
         id, kind: 'expense', amountCents: 0, occurredOn: data.today, note: '',
         categoryId: null, categoryName: null, parentCategoryId: null, parentCategoryName: null,
         categoryIcon: null, accountId: null, accountName: null, toAccountId: null, toAccountName: null,
+        memberId: null, memberName: null,
         recurringRuleId: null, createdAt: new Date().toISOString(), ...existing, ...input,
       }, data.accounts, data.categories)
       const pending = await localDb.outbox.where('id').equals(id).sortBy('sequence')

@@ -2,7 +2,7 @@
 import type { RecurringRuleDto, RecurringRulesResponse } from '../../shared/contracts.ts'
 import { desc, eq, sql as raw } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
-import { accounts, categories, recurringRules, transactions } from '../../db/schema.ts'
+import { accounts, categories, members, recurringRules, transactions } from '../../db/schema.ts'
 import { db } from '../_lib/db.ts'
 import { todayInAppZone } from '../_lib/period.ts'
 import { catchUpAfterRuleSave, nextOccurrenceAfter, type RecurringRuleShape } from '../_lib/recurring.ts'
@@ -14,6 +14,8 @@ const toAccount = alias(accounts, 'to_account')
 
 const ruleColumns = {
   id: recurringRules.id,
+  memberId: recurringRules.memberId,
+  memberName: members.name,
   kind: recurringRules.kind,
   amountCents: recurringRules.amountCents,
   categoryId: recurringRules.categoryId,
@@ -39,6 +41,7 @@ function baseRulesQuery() {
   return db()
     .select(ruleColumns)
     .from(recurringRules)
+    .leftJoin(members, eq(recurringRules.memberId, members.id))
     .leftJoin(categories, eq(categories.id, recurringRules.categoryId))
     .leftJoin(fromAccount, eq(fromAccount.id, recurringRules.accountId))
     .leftJoin(toAccount, eq(toAccount.id, recurringRules.toAccountId))
@@ -67,6 +70,8 @@ function toDto(row: RuleRow, today: string): RecurringRuleDto {
 
   return {
     ...shape,
+    memberId: row.memberId,
+    memberName: row.memberName,
     categoryName: row.categoryName,
     categoryIcon: row.categoryIcon,
     accountName: row.accountName,

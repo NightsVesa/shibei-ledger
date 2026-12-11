@@ -21,19 +21,21 @@ import {
 // 业务枚举由 shared/domain 统一定义。
 import {
   ACCOUNT_KINDS,
+  ACCOUNT_OWNER_KINDS,
   AI_PROTOCOLS,
   CATEGORY_KINDS,
   RECURRENCE_FREQUENCIES,
   TRANSACTION_KINDS,
   type AccountKind,
+  type AccountOwnerKind,
   type AiProtocol,
   type CategoryKind,
   type RecurrenceFrequency,
   type TransactionKind,
 } from '../shared/domain.ts'
 
-export { ACCOUNT_KINDS, AI_PROTOCOLS, CATEGORY_KINDS, RECURRENCE_FREQUENCIES, TRANSACTION_KINDS }
-export type { AccountKind, AiProtocol, CategoryKind, RecurrenceFrequency, TransactionKind }
+export { ACCOUNT_KINDS, ACCOUNT_OWNER_KINDS, AI_PROTOCOLS, CATEGORY_KINDS, RECURRENCE_FREQUENCIES, TRANSACTION_KINDS }
+export type { AccountKind, AccountOwnerKind, AiProtocol, CategoryKind, RecurrenceFrequency, TransactionKind }
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 const updatedAt = () => timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
@@ -42,6 +44,25 @@ const updatedAt = () => timestamp('updated_at', { withTimezone: true }).notNull(
 function inList(values: readonly string[]): SQL {
   return sql.raw(values.map((value) => `'${value.replace(/'/g, "''")}'`).join(', '))
 }
+
+export const members = pgTable(
+  'members',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    seedKey: text('seed_key'),
+    sortOrder: integer('sort_order').notNull().default(0),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check('members_name_not_blank', sql`btrim(${t.name}) <> ''`),
+    index('members_active_idx').on(t.archivedAt, t.sortOrder),
+    uniqueIndex('members_seed_key_unique').on(t.seedKey).where(sql`${t.seedKey} is not null`),
+    uniqueIndex('members_active_name_unique').on(t.name).where(sql`${t.archivedAt} is null`),
+  ],
+)
 
 // 
 // 账户
@@ -53,6 +74,8 @@ export const accounts = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     name: text('name').notNull(),
     kind: text('kind').notNull().$type<AccountKind>(),
+    ownerKind: text('owner_kind').notNull().default('unassigned').$type<AccountOwnerKind>(),
+    memberId: uuid('member_id').references(() => members.id, { onDelete: 'set null' }),
     /** lucide 图标名 */
     icon: text('icon').notNull().default('Wallet'),
     /** 预置账户的稳定标识，不随用户改名变化。 */
@@ -70,6 +93,8 @@ export const accounts = pgTable(
   (t) => [
     check('accounts_name_not_blank', sql`btrim(${t.name}) <> ''`),
     check('accounts_kind_valid', sql`${t.kind} in (${inList(ACCOUNT_KINDS)})`),
+    check('accounts_owner_kind_valid', sql`${t.ownerKind} in (${inList(ACCOUNT_OWNER_KINDS)})`),
+    check('accounts_owner_member_match', sql`(${t.ownerKind} = 'member') = (${t.memberId} is not null)`),
     index('accounts_active_idx').on(t.archivedAt, t.sortOrder),
     uniqueIndex('accounts_seed_key_unique')
       .on(t.seedKey)
@@ -92,6 +117,7 @@ export const categories = pgTable(
       onDelete: 'cascade',
     }),
     kind: text('kind').notNull().$type<CategoryKind>(),
+    defaultShared: boolean('default_shared').notNull().default(false),
     name: text('name').notNull(),
     /** 预置分类的稳定标识，用于补齐缺失项，不覆盖名称与归档状态。 */
     seedKey: text('seed_key'),
@@ -138,6 +164,7 @@ export const recurringRules = pgTable(
   'recurring_rules',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    memberId: uuid('member_id').references(() => members.id, { onDelete: 'restrict' }),
     kind: text('kind').notNull().$type<TransactionKind>(),
     amountCents: bigint('amount_cents', { mode: 'number' }).notNull(),
     categoryId: uuid('category_id').references(() => categories.id, { onDelete: 'cascade' }),
@@ -202,6 +229,7 @@ export const transactions = pgTable(
   'transactions',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    memberId: uuid('member_id').references(() => members.id, { onDelete: 'restrict' }),
     kind: text('kind').notNull().$type<TransactionKind>(),
     /** 恒为正数，方向由 kind 表达 */
     amountCents: bigint('amount_cents', { mode: 'number' }).notNull(),
@@ -242,6 +270,7 @@ export const transactions = pgTable(
     // 索引顺序匹配流水页的日期与记录时间倒序查询。
     index('txn_occurred_idx').on(t.occurredOn.desc(), t.createdAt.desc(), t.id.desc()),
     index('txn_category_idx').on(t.categoryId, t.occurredOn),
+    index('txn_member_occurred_idx').on(t.memberId, t.occurredOn),
     index('txn_account_idx').on(t.accountId, t.occurredOn),
     // 转入与转出两侧均建索引，支持余额查询的 BitmapOr。
     index('txn_to_account_idx').on(t.toAccountId, t.occurredOn),
@@ -322,6 +351,8 @@ export const aiChannels = pgTable(
 // 推导类型
 // 
 
+export type Member = typeof members.$inferSelect
+export type NewMember = typeof members.$inferInsert
 export type Account = typeof accounts.$inferSelect
 export type NewAccount = typeof accounts.$inferInsert
 export type Category = typeof categories.$inferSelect
@@ -337,6 +368,7 @@ export type NewAiChannel = typeof aiChannels.$inferInsert
 
 /** 供 drizzle() 使用，启用 db.query.* 的类型推导 */
 export const schema = {
+  members,
   accounts,
   categories,
   transactions,

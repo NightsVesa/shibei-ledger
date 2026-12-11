@@ -2,15 +2,19 @@ import type {
   CategoryChangeDto,
   CategoryShareDto,
   DailyPointDto,
+  MemberDto,
   MonthTotalsDto,
+  OwnerBreakdownItemDto,
   StatsComparisonDto,
   StatsResponse,
   TrendPointDto,
 } from './contracts.ts'
-import type { TransactionKind } from './domain.ts'
+import { LEDGER_SHARED_SCOPE, type TransactionKind } from './domain.ts'
 import { addMonths, elapsedDaysInMonth, monthRange } from './period.ts'
 
 export interface StatsGroup {
+  memberId?: string | null
+  memberName?: string | null
   month: string
   date: string
   kind: TransactionKind
@@ -179,17 +183,61 @@ function fillMonths(start: string, count: number, groups: StatsGroup[]): TrendPo
   return [...points.values()]
 }
 
+interface OwnerOptions {
+  includeOwnerBreakdown?: boolean
+  members?: readonly Pick<MemberDto, 'id' | 'name' | 'archived'>[]
+}
+
+function breakdownOf(
+  groups: StatsGroup[], from: string, to: string, totals: MonthTotalsDto, members: OwnerOptions['members'],
+): OwnerBreakdownItemDto[] {
+  const items = new Map<string, OwnerBreakdownItemDto>()
+  function itemFor(ownerKey: string, label: string) {
+    let item = items.get(ownerKey)
+    if (!item) {
+      item = {
+        ownerKey, label, expenseCents: 0, incomeCents: 0, balanceCents: 0,
+        expenseShare: 0, incomeShare: 0, count: 0,
+      }
+      items.set(ownerKey, item)
+    }
+    return item
+  }
+
+  for (const member of members ?? []) {
+    if (!member.archived) itemFor(member.id, member.name)
+  }
+  const shared = itemFor(LEDGER_SHARED_SCOPE, '共同')
+  for (const group of groups) {
+    if (group.date < from || group.date > to || group.memberId === undefined) continue
+    const item = group.memberId === null ? shared : itemFor(group.memberId, group.memberName ?? group.memberId)
+    item.count += group.count
+    if (group.kind === 'expense') item.expenseCents += group.amountCents
+    if (group.kind === 'income') item.incomeCents += group.amountCents
+  }
+  for (const item of items.values()) {
+    item.balanceCents = item.incomeCents - item.expenseCents
+    item.expenseShare = totals.expenseCents ? item.expenseCents / totals.expenseCents : 0
+    item.incomeShare = totals.incomeCents ? item.incomeCents / totals.incomeCents : 0
+  }
+  return [...items.values()].sort((a, b) => b.expenseCents - a.expenseCents)
+}
+
 /** 月合计包含已记录的未来日期，消费习惯和同期比较另按应用日期截取。 */
 export function buildStats(
   groups: StatsGroup[], month: string, months: number, today: string,
+  options: OwnerOptions = {},
 ): StatsResponse {
   const { from, to } = monthRange(month)
   const totals = totalsOf(groups, from, to)
   const previousMonth = addMonths(month, -1)
   const previousRange = monthRange(previousMonth)
   const previous = totalsOf(groups, previousRange.from, previousRange.to)
+  const includeOwners = options.includeOwnerBreakdown ??
+    (options.members !== undefined || groups.some((group) => group.memberId !== undefined))
   return {
     month, from, to, today,
+    ...(includeOwners ? { ownerBreakdown: breakdownOf(groups, from, to, totals, options.members) } : {}),
     totals: monthTotals(totals),
     counts: totals.counts,
     largestExpenseCents: totals.largestExpenseCents,

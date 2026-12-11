@@ -1,25 +1,10 @@
 /** 账户列表与新建。余额由初始余额加流水影响实时计算。 */
 import type { AccountDto, AccountsResponse } from '../../shared/contracts.ts'
 import { db, sql } from '../_lib/db.ts'
-import { accountDtoFrom, loadAccount } from '../_lib/queries.ts'
+import { accountDtoFrom, loadAccount, type RawAccountRow } from '../_lib/queries.ts'
 import { json, parseBody, route } from '../_lib/route.ts'
 import { accountCreateSchema } from '../_lib/validators.ts'
 import { accounts } from '../../db/schema.ts'
-
-interface RawAccountRow {
-  id: string
-  name: string
-  kind: string
-  icon: string
-  initial_balance_cents: string | number
-  balance_cents: string | number | null
-  include_in_net_worth: boolean
-  sort_order: number
-  archived_at: Date | string | null
-  txn_count: string | number
-}
-
-/** 列表与写入回读复用账户 DTO 映射。 */
 
 /** 单次查询汇总所有账户余额，转出与转入方向互斥，不重复计数。 */
 async function listAccounts(): Promise<AccountDto[]> {
@@ -28,6 +13,9 @@ async function listAccounts(): Promise<AccountDto[]> {
       a.id,
       a.name,
       a.kind,
+      a.owner_kind,
+      a.member_id,
+      m.name as member_name,
       a.icon,
       a.initial_balance_cents,
       a.include_in_net_worth,
@@ -44,8 +32,9 @@ async function listAccounts(): Promise<AccountDto[]> {
       ), 0) as balance_cents,
       count(t.id) as txn_count
     from accounts a
+    left join members m on m.id = a.member_id
     left join transactions t on (t.account_id = a.id or t.to_account_id = a.id)
-    group by a.id
+    group by a.id, m.name
     order by (a.archived_at is not null), a.sort_order, a.created_at
   `) as unknown as RawAccountRow[]
 

@@ -714,6 +714,7 @@ describe('POST /api/transactions/ocr 接口行为', () => {
     accountName: '储蓄卡',
     toAccountId: null,
     toAccountName: null,
+    memberId: null, memberName: null,
     recurringRuleId: null,
     createdAt: '2026-12-04T15:40:00.000Z',
   }

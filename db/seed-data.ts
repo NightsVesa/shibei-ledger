@@ -1,4 +1,9 @@
-/** 预置分类与账户使用稳定 seedKey，用户改名不改变身份；图标仅配置在一级分类。 */
+/** 预置项使用稳定 seedKey，用户改名不改变身份。 */
+
+export const MEMBERS = [
+  { seedKey: 'member.primary', name: '我', sortOrder: 10 },
+  { seedKey: 'member.partner', name: 'TA', sortOrder: 20 },
+] as const
 
 /** [显示名, 稳定键]。用元组而不是两个平行数组：长度不匹配在编译期就会暴露。 */
 export type SeedEntry = readonly [name: string, key: string]
