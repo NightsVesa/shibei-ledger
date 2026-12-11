@@ -1,4 +1,5 @@
 /** 周期规则更新与删除，数据库校验合并后的字段约束。 */
+import { checkedMemberId } from '../_lib/queries.ts'
 import { eq } from 'drizzle-orm'
 import { recurringRules } from '../../db/schema.ts'
 import { db, isCheckViolation, isReferenceViolation } from '../_lib/db.ts'
@@ -13,6 +14,7 @@ export default route({
     const id = pathId(req)
     const input = parseBody(req, recurringUpdateSchema)
 
+    if (input.memberId) await checkedMemberId(input.memberId)
     // 仅更新请求明确提供的字段，不补默认值。
     const patch: Record<string, unknown> = { updatedAt: new Date() }
     for (const [key, value] of Object.entries(input)) {

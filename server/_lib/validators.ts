@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import {
   ACCOUNT_KINDS,
+  ACCOUNT_OWNER_KINDS,
   AI_PROTOCOLS,
   CATEGORY_KINDS,
   RECURRENCE_FREQUENCIES,
@@ -24,6 +25,18 @@ const name = (max: number, label: string) =>
 const noteField = z.string().trim().max(500, '备注过长')
 
 const uuid = z.uuid('不是合法的 ID')
+
+export const ownerScopeSchema = z.union([z.enum(['all', 'shared']), uuid])
+const memberName = name(40, '成员昵称').refine(
+  (value) => !['共同', '全部', 'shared', 'all'].includes(value.toLowerCase()) && !uuid.safeParse(value).success,
+  '请使用与归属选项或成员 ID 不同的昵称',
+)
+export const memberCreateSchema = z.object({ name: memberName })
+export const memberUpdateSchema = z.object({
+  name: memberName.optional(),
+  sortOrder: z.number().int().min(0).max(100_000).optional(),
+  archived: z.boolean().optional(),
+})
 
 const dateKey = z
   .string()
@@ -55,16 +68,26 @@ const accountInitialBalance = z
   .max(MAX_AMOUNT_CENTS, '余额超出可记录范围')
 const accountIncludeInNetWorth = z.boolean()
 
+const ownerKind = z.enum(ACCOUNT_OWNER_KINDS)
+function validAccountOwner(input: { ownerKind?: string; memberId?: string | null }) {
+  if (input.ownerKind === undefined) return input.memberId === undefined
+  return (input.ownerKind === 'member') === (input.memberId != null)
+}
+
 export const accountCreateSchema = z.object({
+  ownerKind: ownerKind.default('unassigned'),
+  memberId: uuid.nullish(),
   name: accountName,
   kind: accountKind,
   icon: accountIcon.default('Wallet'),
   initialBalanceCents: accountInitialBalance.default(0),
   includeInNetWorth: accountIncludeInNetWorth.default(true),
-})
+}).refine(validAccountOwner, '账户归属与成员不匹配')
 
 /** 更新：没有任何默认值，字段缺席即不改动 */
 export const accountUpdateSchema = z.object({
+  ownerKind: ownerKind.optional(),
+  memberId: uuid.nullish(),
   name: accountName.optional(),
   kind: accountKind.optional(),
   icon: accountIcon.optional(),
@@ -72,11 +95,12 @@ export const accountUpdateSchema = z.object({
   includeInNetWorth: accountIncludeInNetWorth.optional(),
   sortOrder: z.number().int().min(0).max(100_000).optional(),
   archived: z.boolean().optional(),
-})
+}).refine(validAccountOwner, '账户归属与成员不匹配')
 
 // 
 
 export const categoryCreateSchema = z.object({
+  defaultShared: z.boolean().optional(),
   name: name(20, '分类名'),
   kind: z.enum(CATEGORY_KINDS),
   parentId: uuid.nullish(),
@@ -85,6 +109,7 @@ export const categoryCreateSchema = z.object({
 })
 
 export const categoryUpdateSchema = z.object({
+  defaultShared: z.boolean().optional(),
   name: name(20, '分类名').optional(),
   icon: name(40, '图标名').nullish(),
   sortOrder: z.number().int().min(0).max(100_000).optional(),
@@ -100,6 +125,7 @@ export const transactionCreateSchema = z
     kind: z.enum(TRANSACTION_KINDS),
     amountCents,
     occurredOn: dateKey,
+    memberId: uuid.nullish(),
     categoryId: uuid.nullish(),
     accountId: uuid.nullish(),
     toAccountId: uuid.nullish(),
@@ -145,6 +171,7 @@ export const ocrTransactionCreateSchema = z
 export const transactionUpdateSchema = z.object({
   amountCents: amountCents.optional(),
   occurredOn: dateKey.optional(),
+  memberId: uuid.nullish(),
   categoryId: uuid.nullish(),
   accountId: uuid.nullish(),
   toAccountId: uuid.nullish(),
@@ -153,6 +180,7 @@ export const transactionUpdateSchema = z.object({
 
 export const transactionQuerySchema = z
   .object({
+    owner: ownerScopeSchema.optional(),
     month: monthKey.optional(),
     from: dateKey.optional(),
     to: dateKey.optional(),
@@ -168,6 +196,7 @@ export const transactionQuerySchema = z
   })
 
 export const summaryQuerySchema = z.object({
+  owner: ownerScopeSchema.optional(),
   month: monthKey.optional(),
   recent: z.coerce.number().int().min(0).max(50).default(0),
 })
@@ -177,6 +206,7 @@ export const summaryQuerySchema = z.object({
 // 
 
 export const statsQuerySchema = z.object({
+  owner: ownerScopeSchema.optional(),
   month: monthKey.optional(),
   /** 趋势范围最多 12 个月，限制单次聚合的数据量。 */
   months: z.coerce.number().int().min(2).max(12).default(6),
@@ -244,6 +274,7 @@ export const recurringCreateSchema = applyTxnShapeRules(
     .object({
       kind: z.enum(TRANSACTION_KINDS),
       amountCents,
+      memberId: uuid.nullish(),
       categoryId: uuid.nullish(),
       accountId: uuid.nullish(),
       toAccountId: uuid.nullish(),
@@ -264,6 +295,7 @@ export const recurringCreateSchema = applyTxnShapeRules(
 export const recurringUpdateSchema = z
   .object({
     amountCents: amountCents.optional(),
+    memberId: uuid.nullish(),
     categoryId: uuid.nullish(),
     accountId: uuid.nullish(),
     toAccountId: uuid.nullish(),
@@ -348,6 +380,7 @@ export const aiChannelTestSchema = z
 
 export const exportQuerySchema = z
   .object({
+    owner: ownerScopeSchema.optional(),
     format: z.enum(['json', 'csv']).default('json'),
     from: dateKey.optional(),
     to: dateKey.optional(),

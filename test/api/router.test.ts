@@ -16,6 +16,8 @@ const ID = '00000000-0000-4000-8000-000000000001'
 const OTHER_ID = '00000000-0000-4000-8000-000000000002'
 const KEY = 'router-access-key-0001'
 const protectedRoutes = [
+  ['GET', '/api/members'], ['POST', '/api/members'],
+  ['PATCH', `/api/members/${ID}`], ['DELETE', `/api/members/${ID}`],
   ['GET', '/api/accounts'], ['POST', '/api/accounts'],
   ['PATCH', `/api/accounts/${ID}`], ['DELETE', `/api/accounts/${ID}`],
   ['GET', '/api/ai-channels'], ['POST', '/api/ai-channels'], ['POST', '/api/ai-channels/test'],

@@ -129,6 +129,7 @@ export default route({
         parentId,
         icon: input.icon ?? null,
         sortOrder,
+        defaultShared: input.defaultShared,
         isSystem: false,
       })
       .returning({ id: categories.id })

@@ -2,7 +2,7 @@
 import { eq } from 'drizzle-orm'
 import { transactions } from '../../db/schema.ts'
 import { db } from '../_lib/db.ts'
-import { loadTransaction } from '../_lib/queries.ts'
+import { checkedMemberId, loadTransaction } from '../_lib/queries.ts'
 import { ApiError, json, parseBody, route } from '../_lib/route.ts'
 import { pathId, transactionUpdateSchema } from '../_lib/validators.ts'
 
@@ -21,6 +21,7 @@ export default route({
     const isTransfer = existing.kind === 'transfer'
     const patch: Partial<typeof transactions.$inferInsert> = { updatedAt: new Date() }
 
+    if (input.memberId !== undefined) patch.memberId = await checkedMemberId(input.memberId)
     if (input.amountCents !== undefined) patch.amountCents = input.amountCents
     if (input.occurredOn !== undefined) patch.occurredOn = input.occurredOn
     if (input.note !== undefined) patch.note = input.note

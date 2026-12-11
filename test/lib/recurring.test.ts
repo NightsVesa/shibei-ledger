@@ -10,6 +10,7 @@ import {
 function rule(overrides: Partial<RecurringRuleShape> = {}): RecurringRuleShape {
   return {
     id: 'r1',
+    memberId: null,
     kind: 'expense',
     amountCents: 1000,
     categoryId: null,

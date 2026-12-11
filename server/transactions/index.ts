@@ -3,7 +3,7 @@ import type { DayGroupDto, TransactionDto, TransactionListResponse } from '../..
 import { transactions } from '../../db/schema.ts'
 import { db } from '../_lib/db.ts'
 import { monthRange, todayInAppTimeZone } from '../_lib/period.ts'
-import { loadTransaction, loadTransactions, type TransactionFilter } from '../_lib/queries.ts'
+import { checkedMemberId, loadTransaction, loadTransactions, type TransactionFilter } from '../_lib/queries.ts'
 import { ApiError, json, parseBody, parseQuery, route } from '../_lib/route.ts'
 import { transactionCreateSchema, transactionQuerySchema } from '../_lib/validators.ts'
 
@@ -58,6 +58,7 @@ export default route({
     }
 
     const filter: TransactionFilter = { from, to, limit: query.limit }
+    if (query.owner) filter.owner = query.owner
     if (query.categoryId) filter.categoryId = query.categoryId
     if (query.accountId) filter.accountId = query.accountId
 
@@ -95,6 +96,7 @@ export default route({
       .insert(transactions)
       .values({
         id: input.id,
+        memberId: await checkedMemberId(input.memberId),
         kind: input.kind,
         amountCents: input.amountCents,
         occurredOn: input.occurredOn,

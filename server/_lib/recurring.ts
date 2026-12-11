@@ -41,6 +41,7 @@ function pad2(value: number): string {
 }
 
 export interface RecurringRuleShape {
+  memberId: string | null
   id: string
   kind: TransactionKind
   amountCents: number
@@ -193,6 +194,7 @@ async function loadActiveRules(): Promise<RecurringRuleShape[]> {
   return await db()
     .select({
       id: recurringRules.id,
+      memberId: recurringRules.memberId,
       kind: recurringRules.kind,
       amountCents: recurringRules.amountCents,
       categoryId: recurringRules.categoryId,
@@ -265,6 +267,7 @@ export async function runCatchUp(today: string): Promise<CatchUpResult> {
         db()
           .insert(transactions)
           .values({
+            memberId: plan.rule.memberId,
             kind: plan.rule.kind,
             amountCents: plan.rule.amountCents,
             occurredOn,

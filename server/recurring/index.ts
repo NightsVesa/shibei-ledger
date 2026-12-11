@@ -3,6 +3,7 @@ import type { RecurringRuleDto, RecurringRulesResponse } from '../../shared/cont
 import { desc, eq, sql as raw } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { accounts, categories, members, recurringRules, transactions } from '../../db/schema.ts'
+import { checkedMemberId } from '../_lib/queries.ts'
 import { db } from '../_lib/db.ts'
 import { todayInAppZone } from '../_lib/period.ts'
 import { catchUpAfterRuleSave, nextOccurrenceAfter, type RecurringRuleShape } from '../_lib/recurring.ts'
@@ -52,6 +53,7 @@ type RuleRow = Awaited<ReturnType<typeof baseRulesQuery>>[number]
 function toDto(row: RuleRow, today: string): RecurringRuleDto {
   const shape: RecurringRuleShape = {
     id: row.id,
+    memberId: row.memberId,
     kind: row.kind,
     amountCents: row.amountCents,
     categoryId: row.categoryId,
@@ -70,7 +72,6 @@ function toDto(row: RuleRow, today: string): RecurringRuleDto {
 
   return {
     ...shape,
-    memberId: row.memberId,
     memberName: row.memberName,
     categoryName: row.categoryName,
     categoryIcon: row.categoryIcon,
@@ -107,6 +108,7 @@ export default route({
     const [created] = await db()
       .insert(recurringRules)
       .values({
+        memberId: await checkedMemberId(input.memberId),
         kind: input.kind,
         amountCents: input.amountCents,
         categoryId: input.categoryId ?? null,

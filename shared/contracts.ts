@@ -10,6 +10,7 @@ export interface MemberDto {
 }
 
 export interface MembersResponse {
+  primaryMemberId: string
   members: MemberDto[]
 }
 

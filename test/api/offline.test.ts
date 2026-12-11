@@ -6,8 +6,12 @@ import offline from '../../server/offline.ts'
 
 const mocks = vi.hoisted(() => ({ values: vi.fn(), returning: vi.fn(), conflict: vi.fn(), load: vi.fn(), page: vi.fn() }))
 vi.mock('../../server/_lib/auth.ts', () => ({ requireSession: vi.fn() }))
-vi.mock('../../server/_lib/db.ts', () => ({ db: () => ({ insert: () => ({ values: mocks.values }) }) }))
-vi.mock('../../server/_lib/queries.ts', () => ({ loadTransaction: mocks.load, loadOfflinePage: mocks.page, loadTransactions: vi.fn() }))
+vi.mock('../../server/_lib/db.ts', () => ({ db: () => ({
+  select: () => ({ from: () => ({ where: () => ({ orderBy: () => ({ limit: () => [{ id: 'primary' }] }) }) }) }),
+  insert: () => ({ values: mocks.values }) }) }))
+vi.mock('../../server/_lib/queries.ts', async (original) => ({
+  ...await original<typeof import('../../server/_lib/queries.ts')>(),
+  loadTransaction: mocks.load, loadOfflinePage: mocks.page, loadTransactions: vi.fn() }))
 
 async function request(handler: typeof offline, method: string, body = {}, query = {}) {
   let output = ''
@@ -30,6 +34,7 @@ test('创建保留客户端 UUID，数据库唯一键防止重试重复插入', 
   const result = await request(transactions, 'POST', input)
   expect(result.status).toBe(201)
   expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ id }))
+  expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ memberId: 'primary' }))
   expect(mocks.conflict).toHaveBeenCalledWith(expect.objectContaining({ target: expect.anything() }))
 })
 
@@ -53,4 +58,10 @@ test('只读分页返回下一游标和应用时区', async () => {
   expect(mocks.page).toHaveBeenCalledWith(id)
   expect(result.body.next).toBe(id)
   expect(result.body.timeZone).toBeTruthy()
+})
+
+test('显式共同不被主成员覆盖', async () => {
+  mocks.returning.mockResolvedValue([{ id }])
+  expect((await request(transactions, 'POST', { ...input, memberId: null })).status).toBe(201)
+  expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ memberId: null }))
 })

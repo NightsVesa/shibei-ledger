@@ -1,7 +1,7 @@
 /** 账户列表与新建。余额由初始余额加流水影响实时计算。 */
 import type { AccountDto, AccountsResponse } from '../../shared/contracts.ts'
 import { db, sql } from '../_lib/db.ts'
-import { accountDtoFrom, loadAccount, type RawAccountRow } from '../_lib/queries.ts'
+import { checkedMemberId, accountDtoFrom, loadAccount, type RawAccountRow } from '../_lib/queries.ts'
 import { json, parseBody, route } from '../_lib/route.ts'
 import { accountCreateSchema } from '../_lib/validators.ts'
 import { accounts } from '../../db/schema.ts'
@@ -63,6 +63,8 @@ export default route({
     const [created] = await db()
       .insert(accounts)
       .values({
+        ownerKind: input.ownerKind,
+        memberId: await checkedMemberId(input.memberId ?? null),
         name: input.name,
         kind: input.kind,
         icon: input.icon,

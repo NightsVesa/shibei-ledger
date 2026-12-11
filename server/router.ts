@@ -14,6 +14,8 @@ import category from './categories/[id].ts'
 import cronRun from './cron/run.ts'
 import exportData from './export.ts'
 import health from './health.ts'
+import members from './members/index.ts'
+import member from './members/[id].ts'
 import offline from './offline.ts'
 import recurring from './recurring/index.ts'
 import recurringRule from './recurring/[id].ts'
@@ -37,6 +39,7 @@ const exactRoutes = new Map<string, Handler>([
   ['cron', cronRun],
   ['export', exportData],
   ['health', health],
+  ['members', members],
   ['offline', offline],
   ['recurring', recurring],
   ['recurring/run', runRecurring],
@@ -47,6 +50,7 @@ const exactRoutes = new Map<string, Handler>([
 ])
 
 const resourceRoutes = new Map<string, Handler>([
+  ['members', member],
   ['accounts', account],
   ['ai-channels', aiChannel],
   ['budgets', budget],

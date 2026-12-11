@@ -24,6 +24,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
 import {
+  ownerScopeSchema, memberCreateSchema, memberUpdateSchema,
   accountCreateSchema,
   accountUpdateSchema,
   categoryCreateSchema,
@@ -33,6 +34,7 @@ import {
 } from '../server/_lib/validators.ts'
 
 const UPDATE_SCHEMAS = {
+  memberUpdateSchema,
   accountUpdateSchema,
   categoryUpdateSchema,
   transactionUpdateSchema,
@@ -73,4 +75,21 @@ test('新建 schema 应当带上默认值（与更新 schema 的区别就是这�
 
   const category = categoryCreateSchema.parse({ name: '测试', kind: 'expense' })
   assert.equal(category.sortOrder, 0)
+})
+
+test('成员、视角和账户归属校验', () => {
+  const id = '00000000-0000-4000-8000-000000000001'
+  for (const owner of ['all', 'shared', id]) assert.equal(ownerScopeSchema.parse(owner), owner)
+  assert.equal(ownerScopeSchema.safeParse('我').success, false)
+  assert.equal(memberCreateSchema.parse({ name: ' TA ' }).name, 'TA')
+  for (const name of ['', '  ', '共同', 'shared', '长'.repeat(41)]) assert.equal(memberCreateSchema.safeParse({ name }).success, false)
+  for (const schema of [accountCreateSchema, accountUpdateSchema]) {
+    const base = { name: '卡', kind: 'cash' }
+    assert.equal(schema.safeParse({ ...base, ownerKind: 'member' }).success, false)
+    assert.equal(schema.safeParse({ ...base, ownerKind: 'shared', memberId: id }).success, false)
+    assert.equal(schema.parse({ ...base, ownerKind: 'member', memberId: id }).memberId, id)
+  }
+  const txn = { kind: 'income', amountCents: 10, occurredOn: '2026-01-01' }
+  for (const memberId of [id, null]) assert.equal(transactionCreateSchema.parse({ ...txn, memberId }).memberId, memberId)
+  assert.equal(transactionUpdateSchema.safeParse({ memberId: 'shared' }).success, false)
 })

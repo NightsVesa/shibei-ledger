@@ -1,8 +1,9 @@
 /** 联表读取流水及分类、父分类、账户信息，供列表与写入后回读复用。 */
-import { and, asc, desc, eq, gt, gte, lte, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, gte, isNull, lte, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { accounts, categories, members, transactions } from '../../db/schema.ts'
-import type { AccountDto, CategoryDto, TransactionDto } from '../../shared/contracts.ts'
+import { ApiError } from './http.ts'
+import type { MemberDto, AccountDto, CategoryDto, TransactionDto } from '../../shared/contracts.ts'
 import type { AccountKind, AccountOwnerKind, TransactionKind } from '../../shared/domain.ts'
 // Neon 客户端使用别名，避免与 Drizzle SQL 模板重名。
 import { db, sql as neonSql } from './db.ts'
@@ -76,6 +77,7 @@ function toDto(row: TransactionRow): TransactionDto {
 }
 
 export interface TransactionFilter {
+  owner?: string
   from: string
   to: string
   categoryId?: string
@@ -89,6 +91,9 @@ function conditionsFor(filter: TransactionFilter): SQL[] {
     gte(transactions.occurredOn, filter.from),
     lte(transactions.occurredOn, filter.to),
   ]
+
+  if (filter.owner === 'shared') conditions.push(isNull(transactions.memberId))
+  else if (filter.owner && filter.owner !== 'all') conditions.push(eq(transactions.memberId, filter.owner))
 
   if (filter.categoryId) {
     // 一级分类筛选包含其子分类。
@@ -247,4 +252,43 @@ export async function loadCategory(id: string): Promise<CategoryDto | null> {
   const rows = await db().select().from(categories).where(eq(categories.id, id)).limit(1)
   const row = rows[0]
   return row ? categoryDtoFrom(row) : null
+}
+
+function memberQuery() {
+  return db().select({
+    id: members.id, name: members.name, sortOrder: members.sortOrder, archivedAt: members.archivedAt,
+    transactionCount: sql<number>`(select count(*)::int from transactions t where t.member_id = members.id)`,
+  }).from(members)
+}
+
+export function memberDtoFrom(row: Awaited<ReturnType<typeof memberQuery>>[number]): MemberDto {
+  const { archivedAt, ...rest } = row
+  return { ...rest, archived: archivedAt !== null }
+}
+
+export async function loadMembers() {
+  const rows = await memberQuery().orderBy(members.sortOrder, members.createdAt, members.id)
+  return rows.map(memberDtoFrom)
+}
+
+export async function loadMember(id: string) {
+  const [row] = await memberQuery().where(eq(members.id, id))
+  if (!row) throw new ApiError(404, '成员不存在', 'member_not_found')
+  return memberDtoFrom(row)
+}
+
+export async function loadPrimaryMemberId() {
+  const [row] = await db().select({ id: members.id }).from(members).where(isNull(members.archivedAt))
+    .orderBy(sql`case when ${members.seedKey} = 'member.primary' then 0 else 1 end`, members.sortOrder, members.createdAt, members.id)
+    .limit(1)
+  if (!row) throw new ApiError(409, '请先恢复一位成员', 'last_active_member')
+  return row.id
+}
+
+export async function checkedMemberId(id: string | null | undefined) {
+  if (id === undefined) return loadPrimaryMemberId()
+  if (id === null) return null
+  const [row] = await db().select({ id: members.id }).from(members).where(eq(members.id, id))
+  if (!row) throw new ApiError(400, '成员不存在', 'member_not_found')
+  return row.id
 }

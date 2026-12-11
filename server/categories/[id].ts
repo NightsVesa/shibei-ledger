@@ -56,6 +56,7 @@ export default route({
 
     const patch: Partial<typeof categories.$inferInsert> = {}
     if (input.name !== undefined) patch.name = input.name
+    if (input.defaultShared !== undefined) patch.defaultShared = input.defaultShared
     if (input.icon !== undefined) patch.icon = input.icon ?? null
     if (input.sortOrder !== undefined) patch.sortOrder = input.sortOrder
 

@@ -2,7 +2,7 @@
 import { eq } from 'drizzle-orm'
 import { accounts } from '../../db/schema.ts'
 import { db, isReferenceViolation } from '../_lib/db.ts'
-import { loadAccount } from '../_lib/queries.ts'
+import { checkedMemberId, loadAccount } from '../_lib/queries.ts'
 import { ApiError, json, parseBody, route } from '../_lib/route.ts'
 import { accountUpdateSchema, pathId } from '../_lib/validators.ts'
 
@@ -19,6 +19,10 @@ export default route({
     if (!existing) throw new ApiError(404, '账户不存在', 'account_not_found')
 
     const patch: Partial<typeof accounts.$inferInsert> = { updatedAt: new Date() }
+    if (input.ownerKind !== undefined) {
+      patch.ownerKind = input.ownerKind
+      patch.memberId = await checkedMemberId(input.memberId ?? null)
+    }
     if (input.name !== undefined) patch.name = input.name
     if (input.kind !== undefined) patch.kind = input.kind
     if (input.icon !== undefined) patch.icon = input.icon
