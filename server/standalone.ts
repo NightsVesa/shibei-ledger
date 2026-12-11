@@ -166,6 +166,7 @@ function sendStaticFile(
 
 function resolveStaticPath(distRoot: string, pathname: string): string | null {
   const relative = pathname.replace(/^\/+/, '')
+  if (relative === '_headers' || relative === '_redirects') return null
   const candidate = path.resolve(distRoot, relative)
   if (candidate !== distRoot && !candidate.startsWith(distRoot + path.sep)) return null
   if (!existsSync(candidate)) return null
