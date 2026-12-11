@@ -3,6 +3,7 @@
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { Input } from '@/components/ui/input'
 import {
   Sheet,
@@ -30,6 +31,7 @@ const emit = defineEmits<{ (e: 'update:open', value: boolean): void }>()
 
 const ledger = useLedgerStore()
 
+const defaultShared = ref(false)
 const name = ref('')
 const icon = ref('CircleEllipsis')
 const saving = ref(false)
@@ -42,6 +44,7 @@ watch(
   (open) => {
     if (!open) return
     const category = props.category
+    defaultShared.value = category?.defaultShared ?? false
     if (category) {
       name.value = category.name
       icon.value = category.icon ?? 'CircleEllipsis'
@@ -73,7 +76,7 @@ const siblings = computed(() => {
 })
 
 const duplicate = computed(
-  () => trimmedName.value.length > 0 && siblings.value.includes(trimmedName.value),
+  () => trimmedName.value !== props.category?.name && trimmedName.value.length > 0 && siblings.value.includes(trimmedName.value),
 )
 
 const canSave = computed(
@@ -86,12 +89,16 @@ async function save(): Promise<void> {
 
   try {
     if (props.category) {
-      await queries.updateCategory(props.category.id, isTopLevel.value ? { name: trimmedName.value, icon: icon.value } : { name: trimmedName.value })
+      await queries.updateCategory(props.category.id, {
+        name: trimmedName.value, icon: isTopLevel.value ? icon.value : undefined,
+        defaultShared: props.kind === 'expense' && defaultShared.value,
+      })
       toast.success('已保存')
     } else {
       await queries.createCategory({
         name: trimmedName.value,
         kind: props.kind,
+        defaultShared: props.kind === 'expense' && defaultShared.value,
         parentId: props.parent?.id ?? null,
         icon: isTopLevel.value ? icon.value : null,
       })
@@ -173,6 +180,14 @@ async function remove(): Promise<void> {
           <p v-if="duplicate" class="pt-1.5 text-[0.75rem] alert">
             同级已有「{{ trimmedName }}」，请换个名称。
           </p>
+        </div>
+
+        <div v-if="kind === 'expense'" class="page-x mt-4 flex items-center justify-between gap-3">
+          <label for="default-shared" class="text-sm">
+            默认记为共同开销
+            <span class="mt-1 block text-xs text-ink-faint">手动记账和 OCR 自动记账时生效，子分类沿用一级分类设置。</span>
+          </label>
+          <Switch id="default-shared" v-model="defaultShared" />
         </div>
 
         <div v-if="isTopLevel" class="page-x mt-5">

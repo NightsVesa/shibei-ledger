@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** 账户编辑面板。当前余额由初始余额与流水共同计算。 */
+import OwnerPicker from '@/components/OwnerPicker.vue'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
@@ -25,6 +26,7 @@ const emit = defineEmits<{ (e: 'update:open', value: boolean): void }>()
 
 const ledger = useLedgerStore()
 
+const owner = ref<string | null>('unassigned')
 const name = ref('')
 const kind = ref<AccountKind>('cash')
 const icon = ref('Wallet')
@@ -39,6 +41,7 @@ watch(
   (open) => {
     if (!open) return
     const account = props.account
+    owner.value = account?.ownerKind === 'shared' ? null : account?.memberId ?? 'unassigned'
     if (account) {
       name.value = account.name
       kind.value = account.kind
@@ -72,25 +75,15 @@ async function save(): Promise<void> {
   saving.value = true
 
   try {
-    if (props.account) {
-      await queries.updateAccount(props.account.id, {
-        name: trimmedName.value,
-        kind: kind.value,
-        icon: icon.value,
-        initialBalanceCents: balanceCents.value,
-        includeInNetWorth: includeInNetWorth.value,
-      })
-      toast.success('已保存')
-    } else {
-      await queries.createAccount({
-        name: trimmedName.value,
-        kind: kind.value,
-        icon: icon.value,
-        initialBalanceCents: balanceCents.value,
-        includeInNetWorth: includeInNetWorth.value,
-      })
-      toast.success('已添加')
-    }
+    const payload = {
+      name: trimmedName.value, kind: kind.value, icon: icon.value,
+      initialBalanceCents: balanceCents.value, includeInNetWorth: includeInNetWorth.value,
+      ownerKind: owner.value === 'unassigned' ? 'unassigned' : owner.value === null ? 'shared' : 'member',
+      memberId: owner.value === 'unassigned' ? null : owner.value,
+    } as const
+    if (props.account) await queries.updateAccount(props.account.id, payload)
+    else await queries.createAccount(payload)
+    toast.success(props.account ? '已保存' : '已添加')
     // 保存后重新读取账户合计，保持本地状态与服务端一致。
     await ledger.refresh()
     ledger.touch()
@@ -139,6 +132,8 @@ async function toggleArchived(): Promise<void> {
             class="h-11 rounded-sm border-rule-soft bg-transparent text-[0.9375rem] focus-visible:border-ink focus-visible:ring-0"
           />
         </div>
+
+        <OwnerPicker v-model="owner" account class="page-x mt-5" />
 
         <div class="page-x mt-5">
           <p class="pb-2 text-[0.8125rem] text-ink-soft">类型</p>

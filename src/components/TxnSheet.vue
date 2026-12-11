@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 账目编辑面板，金额、分类、账户与日期分栏显示。 */
 import { ChevronRight, Trash2 } from '@lucide/vue'
+import OwnerPicker from '@/components/OwnerPicker.vue'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import AccountPicker from '@/components/AccountPicker.vue'
@@ -38,6 +39,26 @@ const { open, editing } = useTxnSheet()
 const ledger = useLedgerStore()
 
 const kind = ref<TransactionKind>('expense')
+const memberId = ref<string | null>(null)
+const ownerTouched = ref(false)
+const deviceDefault = computed(() => ledger.deviceMemberId ?? ledger.activeMembers[0]?.id ?? null)
+
+function inferOwner() {
+  if (ownerTouched.value || editing.value) return
+  const account = accountId.value ? ledger.accountById.get(accountId.value) : null
+  const category = kind.value === 'expense' ? selectedCategory.value : null
+  const parent = category?.parentId ? ledger.categoryById.get(category.parentId) : null
+  if (account?.ownerKind === 'shared' || category?.defaultShared || parent?.defaultShared) memberId.value = null
+  else if (account?.ownerKind === 'member' && ledger.activeMembers.some((m) => m.id === account.memberId)) {
+    memberId.value = account.memberId
+  } else memberId.value = deviceDefault.value
+}
+
+function pickOwner(id: string | null) {
+  ownerTouched.value = true
+  memberId.value = id
+}
+
 const amountInput = ref('')
 const categoryId = ref<string | null>(null)
 const accountId = ref<string | null>(null)
@@ -94,6 +115,8 @@ watch(open, (isOpen) => {
     return
   }
 
+  ownerTouched.value = false
+  memberId.value = editing.value ? editing.value.memberId : deviceDefault.value
   if (editing.value) {
     const txn = editing.value
     kind.value = txn.kind
@@ -119,7 +142,9 @@ watch(open, (isOpen) => {
 
   // 账户加载后仅补齐未选择的默认值，不覆盖用户选择。
   void ledger.ensure().then(() => {
-    if (open.value && accountId.value === null) {
+    if (!open.value || editing.value) return
+    if (!ownerTouched.value && memberId.value === null && !categoryId.value) memberId.value = deviceDefault.value
+    if (accountId.value === null) {
       accountId.value = readLastAccountId() ?? ledger.activeAccounts[0]?.id ?? null
     }
   })
@@ -127,10 +152,12 @@ watch(open, (isOpen) => {
 
 /** 支出与收入切换时清空不匹配的分类；转账提交时不携带分类。 */
 watch(kind, (next, previous) => {
+  if (editing.value || !open.value) return
   const isCategoryKind = (value: TransactionKind) => value !== 'transfer'
   if (isCategoryKind(next) && isCategoryKind(previous) && next !== previous) {
     categoryId.value = null
   }
+  inferOwner()
 })
 
 // 金额
@@ -228,6 +255,7 @@ async function save(): Promise<void> {
 
   const payload = {
     kind: kind.value,
+    memberId: ledger.members.length ? memberId.value : undefined,
     amountCents: amountCents.value,
     occurredOn: occurredOn.value,
     categoryId: kind.value === 'transfer' ? null : categoryId.value,
@@ -240,6 +268,7 @@ async function save(): Promise<void> {
     if (editing.value) {
       // 编辑不允许更改类型，服务端 PATCH 同样限制。
       await queries.updateTransaction(editing.value.id, {
+        memberId: payload.memberId,
         amountCents: payload.amountCents,
         occurredOn: payload.occurredOn,
         categoryId: payload.categoryId,
@@ -391,6 +420,9 @@ async function remove(): Promise<void> {
         </div>
       </div>
 
+      <OwnerPicker v-if="ledger.members.length" :model-value="memberId" class="border-t border-rule-soft px-5 py-1.5"
+        @update:model-value="pickOwner" />
+
       <!-- 收银机键盘-->
       <NumberPad @input="onPadInput" />
 
@@ -418,7 +450,7 @@ async function remove(): Promise<void> {
     v-model:open="categoryPickerOpen"
     :kind="kind === 'income' ? 'income' : 'expense'"
     :selected-id="categoryId"
-    @select="categoryId = $event"
+    @select="categoryId = $event; inferOwner()"
   />
 
   <AccountPicker
@@ -426,7 +458,7 @@ async function remove(): Promise<void> {
     :title="kind === 'transfer' ? '选择转出账户' : '选择账户'"
     :selected-id="accountId"
     :exclude-id="kind === 'transfer' ? toAccountId : null"
-    @select="kind === 'transfer' ? onTransferOutPicked($event) : (accountId = $event)"
+    @select="kind === 'transfer' ? onTransferOutPicked($event) : (accountId = $event); inferOwner()"
   />
 
   <AccountPicker

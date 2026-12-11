@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** 周期记账编辑面板，开始日期默认今天，保存前提示历史账目补记。 */
+import OwnerPicker from '@/components/OwnerPicker.vue'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
@@ -35,6 +36,7 @@ const emit = defineEmits<{
 const ledger = useLedgerStore()
 
 const kind = ref<TransactionKind>('expense')
+const memberId = ref<string | null>(null)
 const amount = ref('')
 const categoryId = ref<string | null>(null)
 const accountId = ref<string | null>(null)
@@ -62,6 +64,7 @@ watch(
   (open) => {
     if (!open) return
     const rule = props.rule
+    memberId.value = rule ? rule.memberId : ledger.deviceMemberId ?? ledger.activeMembers[0]?.id ?? null
 
     if (rule) {
       kind.value = rule.kind
@@ -168,6 +171,7 @@ async function save(): Promise<void> {
   saving.value = true
 
   const payload = {
+    memberId: ledger.members.length ? memberId.value : undefined,
     kind: kind.value,
     amountCents: amountCents.value,
     categoryId: isTransfer.value ? null : categoryId.value,
@@ -250,6 +254,8 @@ async function remove(): Promise<void> {
             />
           </div>
         </div>
+
+        <OwnerPicker v-if="ledger.members.length" v-model="memberId" />
 
         <!-- 分类 / 账户-->
         <div class="divide-y divide-rule-soft border-y border-rule-soft">

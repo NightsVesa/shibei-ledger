@@ -17,6 +17,7 @@ import { useLedgerStore } from '@/stores/ledger'
 import { useSessionStore } from '@/stores/session'
 import { ACCOUNT_KIND_LABELS } from '@shared/domain'
 import type { AccountDto, CategoryDto, CategoryNodeDto } from '@shared/contracts'
+import MemberSection from '@/components/settings/MemberSection.vue'
 import AiChannelSection from '@/components/settings/AiChannelSection.vue'
 import BudgetSection from '@/components/settings/BudgetSection.vue'
 import ExportSection from '@/components/settings/ExportSection.vue'
@@ -147,6 +148,8 @@ async function logout(): Promise<void> {
     </header>
 
     <div class="space-y-6">
+      <ReceiptPaper flush><MemberSection /></ReceiptPaper>
+
       <!-- 账户 -->
       <ReceiptPaper flush>
         <div class="px-5 pt-4">
@@ -207,6 +210,9 @@ async function logout(): Promise<void> {
               </span>
               <span class="mt-0.5 block text-[0.75rem] text-ink-faint">
                 {{ ACCOUNT_KIND_LABELS[account.kind] }}
+                <template v-if="account.ownerKind && account.ownerKind !== 'unassigned'">
+                  · {{ ledger.ownerLabel(account.memberId) }}
+                </template>
                 <template v-if="!account.includeInNetWorth"><span class="ml-2">不计入净资产</span></template>
                 <template v-if="account.transactionCount > 0">
                   · {{ account.transactionCount }} 笔
@@ -276,6 +282,7 @@ async function logout(): Promise<void> {
                         aria-hidden="true"
                       />
                       <span class="truncate text-[0.9375rem] text-ink">{{ node.name }}</span>
+                      <span v-if="node.defaultShared" class="shrink-0 text-xs text-ink-faint">默认共同</span>
                       <span class="num shrink-0 text-[0.75rem] text-ink-faint">
                         {{ node.children.length }}
                       </span>
@@ -298,6 +305,7 @@ async function logout(): Promise<void> {
                         @click="editCategory(child.id)"
                       >
                         <span class="truncate">{{ child.name }}</span>
+                      <span v-if="child.defaultShared" class="shrink-0 text-xs text-ink-faint">默认共同</span>
                         <span v-if="child.isSystem" class="ml-2 text-[0.75rem] text-ink-faint">
                           内置
                         </span>
