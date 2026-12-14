@@ -76,6 +76,52 @@ test('离线修改、删除立即反映在流水与余额中，转账不算收�
   expect((await localQueries.accounts())!.netWorthCents).toBe(20000)
 })
 
+test('离线支出改收入立即重算汇总、净资产和预算', async () => {
+  await localDb.categories.put({ ...category, id: 'salary', name: '工资', kind: 'income' })
+  await localDb.resources.put({ key: 'offline-budgets:2026-10', at: 0, value: {
+    month: '2026-10', overall: { id: 'budget', amountCents: 10000, categoryId: null }, categories: [],
+  } })
+  const { transaction } = await queueTransaction('POST', input)
+  expect((await localQueries.accounts())!.netWorthCents).toBe(7500)
+  expect((await localQueries.budgets('2026-10'))!.overall?.spentCents).toBe(2500)
+  const income = { kind: 'income' as const, amountCents: 4000, categoryId: 'salary' }
+  await queueTransaction('PATCH', income, transaction.id)
+  expect(await localQueries.summary('2026-10', 5)).toMatchObject({
+    totals: { expenseCents: 0, incomeCents: 4000, count: 1 },
+    recent: [{ ...income, categoryName: '工资', toAccountId: null }],
+  })
+  expect((await localQueries.accounts())!.netWorthCents).toBe(14000)
+  expect((await localQueries.budgets('2026-10'))!.overall?.spentCents).toBe(0)
+})
+
+test('离线收入改转账再改支出，双边余额和回放请求均按当次类型更新', async () => {
+  await localDb.categories.put({ ...category, id: 'salary', name: '工资', kind: 'income' })
+  await localDb.accounts.put({ ...account, id: 'bank', name: '银行卡' })
+  const created = (await queueTransaction('POST', { ...input, kind: 'income', categoryId: 'salary' })).transaction
+  const transfer = (await queueTransaction('PATCH', {
+    kind: 'transfer', amountCents: 4000, toAccountId: 'bank',
+  }, created.id)).transaction
+  expect(transfer).toMatchObject({ categoryId: null, categoryName: null, toAccountName: '银行卡' })
+  expect((await localQueries.summary('2026-10', 5))!.totals).toMatchObject({ expenseCents: 0, incomeCents: 0 })
+  const balances = (await localQueries.accounts())!
+  expect(balances.netWorthCents).toBe(20000)
+  expect(balances.accounts.find((row) => row.id === 'account')?.balanceCents).toBe(6000)
+  expect(balances.accounts.find((row) => row.id === 'bank')?.balanceCents).toBe(14000)
+
+  const expense = (await queueTransaction('PATCH', input, created.id)).transaction
+  expect(expense).toMatchObject({ toAccountId: null, toAccountName: null, categoryName: '餐饮' })
+  server([expense])
+  vi.mocked(api.post).mockResolvedValue({ transaction: created })
+  vi.mocked(api.patch).mockResolvedValueOnce({ transaction: transfer }).mockResolvedValueOnce({ transaction: expense })
+  await syncOffline()
+  const path = `/api/transactions/${created.id}`
+  expect(api.patch).toHaveBeenNthCalledWith(1, path, expect.objectContaining({
+    kind: 'transfer', amountCents: 4000, categoryId: null, toAccountId: 'bank',
+  }))
+  expect(api.patch).toHaveBeenNthCalledWith(2, path, expect.objectContaining({ ...input, toAccountId: null }))
+  expect(await localDb.outbox.count()).toBe(0)
+})
+
 test('离线预算按待同步账目重算，不展示过期金额', async () => {
   await localDb.resources.put({ key: 'offline-budgets:2026-10', at: 0, value: {
     month: '2026-10', overall: { id: 'budget', amountCents: 10000, categoryId: null }, categories: [],

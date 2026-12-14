@@ -181,12 +181,18 @@ export async function queueTransaction(method: PendingChange['method'], input?: 
       if (!data) throw new ApiError(0, '请先联网完成首次同步。')
       const existing = data.transactions.find((row) => row.id === id)
       if (method !== 'POST' && !existing) throw new ApiError(404, '找不到这笔账目。')
+      const mergedKind = input?.kind ?? existing?.kind ?? 'expense'
       result = decorate({
-        id, kind: 'expense', amountCents: 0, occurredOn: data.today, note: '',
-        categoryId: null, categoryName: null, parentCategoryId: null, parentCategoryName: null,
-        categoryIcon: null, accountId: null, accountName: null, toAccountId: null, toAccountName: null,
+        id, amountCents: 0, occurredOn: data.today, note: '',
+        categoryName: null, parentCategoryId: null, parentCategoryName: null,
+        categoryIcon: null, accountId: null, accountName: null, toAccountName: null,
         memberName: null,
         recurringRuleId: null, createdAt: new Date().toISOString(), ...existing, ...input,
+        kind: mergedKind,
+        categoryId: mergedKind === 'transfer' ? null
+          : input && 'categoryId' in input ? input.categoryId ?? null : existing?.categoryId ?? null,
+        toAccountId: mergedKind !== 'transfer' ? null
+          : input && 'toAccountId' in input ? input.toAccountId ?? null : existing?.toAccountId ?? null,
         memberId: input?.memberId !== undefined ? input.memberId
           : existing ? existing.memberId : data.primaryMemberId ?? null,
       }, data.accounts, data.categories, data.members)
