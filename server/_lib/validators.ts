@@ -173,6 +173,7 @@ export const ocrTransactionCreateSchema = z
 
 /** 更新备注不设置默认值，未传入时保留原内容。 */
 export const transactionUpdateSchema = z.object({
+  kind: z.enum(TRANSACTION_KINDS).optional(),
   amountCents: amountCents.optional(),
   occurredOn: dateKey.optional(),
   memberId: uuid.nullish(),

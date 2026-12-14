@@ -60,6 +60,13 @@ test('更新 schema 只保留传入的字段', () => {
   assert.deepEqual(transactionUpdateSchema.parse({ note: '买菜' }), { note: '买菜' })
 })
 
+test('更新账目只接受支出、收入和转账三种类型', () => {
+  for (const kind of ['expense', 'income', 'transfer']) {
+    assert.deepEqual(transactionUpdateSchema.parse({ kind }), { kind })
+  }
+  assert.equal(transactionUpdateSchema.safeParse({ kind: 'refund' }).success, false)
+})
+
 test('新建 schema 应当带上默认值（与更新 schema 的区别就是这条）', () => {
   const account = accountCreateSchema.parse({ name: '测试', kind: 'cash' })
   assert.equal(account.icon, 'Wallet')
