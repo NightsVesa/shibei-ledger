@@ -60,9 +60,12 @@ function pickOwner(id: string | null) {
 }
 
 const amountInput = ref('')
+const amountPristine = ref(false)
 const categoryId = ref<string | null>(null)
 const accountId = ref<string | null>(null)
 const toAccountId = ref<string | null>(null)
+const draftCategoryByKind: Record<'expense' | 'income', string | null> = { expense: null, income: null }
+let draftToAccountId: string | null = null
 const occurredOn = ref(toDateKey(new Date()))
 const note = ref('')
 
@@ -104,7 +107,7 @@ function rememberAccountId(id: string): void {
 
 // 打开时初始化
 
-watch(open, (isOpen) => {
+watch(open, (isOpen, _, onCleanup) => {
   // 子面板是平级节点，关闭主面板时须同步关闭，避免残留。
   if (!isOpen) {
     categoryPickerOpen.value = false
@@ -115,12 +118,19 @@ watch(open, (isOpen) => {
     return
   }
 
+  window.addEventListener('keydown', onAmountKeydown)
+  onCleanup(() => window.removeEventListener('keydown', onAmountKeydown))
+
+  draftCategoryByKind.expense = editing.value?.kind === 'expense' ? editing.value.categoryId : null
+  draftCategoryByKind.income = editing.value?.kind === 'income' ? editing.value.categoryId : null
+  draftToAccountId = editing.value?.kind === 'transfer' ? editing.value.toAccountId : null
   ownerTouched.value = false
   memberId.value = editing.value ? editing.value.memberId : deviceDefault.value
   if (editing.value) {
     const txn = editing.value
     kind.value = txn.kind
     amountInput.value = centsToInputValue(txn.amountCents)
+    amountPristine.value = true
     categoryId.value = txn.categoryId
     accountId.value = txn.accountId
     toAccountId.value = txn.toAccountId
@@ -132,6 +142,7 @@ watch(open, (isOpen) => {
 
   kind.value = 'expense'
   amountInput.value = ''
+  amountPristine.value = false
   categoryId.value = null
   toAccountId.value = null
   occurredOn.value = toDateKey(new Date())
@@ -150,31 +161,67 @@ watch(open, (isOpen) => {
   })
 })
 
-/** 支出与收入切换时清空不匹配的分类；转账提交时不携带分类。 */
-watch(kind, (next, previous) => {
-  if (editing.value || !open.value) return
-  const isCategoryKind = (value: TransactionKind) => value !== 'transfer'
-  if (isCategoryKind(next) && isCategoryKind(previous) && next !== previous) {
+/** 仅在用户主动切换时保存草稿，避免打开另一笔账时覆盖回填值。 */
+function onKindChange(next: TransactionKind): void {
+  if (next === kind.value) return
+  if (kind.value === 'transfer') draftToAccountId = toAccountId.value
+  else draftCategoryByKind[kind.value] = categoryId.value
+
+  kind.value = next
+  if (next === 'transfer') {
     categoryId.value = null
+    toAccountId.value = draftToAccountId
+    accountId.value ??= readLastAccountId() ?? ledger.activeAccounts[0]?.id ?? null
+  } else {
+    toAccountId.value = null
+    const id = draftCategoryByKind[next]
+    categoryId.value = id && ledger.categoryById.get(id)?.kind === next ? id : null
   }
   inferOwner()
-})
+}
 
 // 金额
 
+function normalizeAmount(raw: string): string {
+  const value = sanitizeAmountInput(raw)
+  return value.startsWith('.') ? `0${value}` : value
+}
+
 function onPadInput(value: string): void {
+  const pristine = amountPristine.value
+  amountPristine.value = false
   if (value === '__clear__') {
     amountInput.value = ''
-    return
-  }
-  if (value === '__backspace__') {
+  } else if (value === '__backspace__') {
     amountInput.value = amountInput.value.slice(0, -1)
-    return
+  } else {
+    amountInput.value = normalizeAmount(pristine ? value : amountInput.value + value)
   }
+}
 
-  const raw = amountInput.value + value
-  // 以小数点开头时补一个 0，否则会显示成一个孤零零的「.」
-  amountInput.value = sanitizeAmountInput(raw.startsWith('.') ? `0${raw}` : raw)
+function onAmountInput(event: Event): void {
+  const target = event.target as HTMLInputElement
+  const raw = target.value
+  const value = normalizeAmount(raw)
+  amountPristine.value = false
+  amountInput.value = value
+  if (raw !== value) {
+    // 规范化全角数字等输入时，保留光标在被修改的数字之后。
+    const cursor = normalizeAmount(raw.slice(0, target.selectionStart ?? raw.length)).length
+    target.value = value
+    target.setSelectionRange(cursor, cursor)
+  }
+}
+
+function onAmountKeydown(event: KeyboardEvent): void {
+  if (!open.value || categoryPickerOpen.value || accountPickerOpen.value || transferPickerOpen.value
+    || confirmingDelete.value || blockedDialogOpen.value) return
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')) return
+  if (!/^[0-9.０-９．]$/.test(event.key) && event.key !== 'Backspace') return
+  if (document.querySelector('[data-slot="popover-content"][data-state="open"]')) return
+  event.preventDefault()
+  onPadInput(event.key === 'Backspace' ? '__backspace__' : event.key.normalize('NFKC'))
 }
 
 const amountCents = computed(() => parseYuanToCents(amountInput.value) ?? 0)
@@ -266,8 +313,8 @@ async function save(): Promise<void> {
 
   try {
     if (editing.value) {
-      // 编辑不允许更改类型，服务端 PATCH 同样限制。
       await queries.updateTransaction(editing.value.id, {
+        kind: payload.kind,
         memberId: payload.memberId,
         amountCents: payload.amountCents,
         occurredOn: payload.occurredOn,
@@ -319,12 +366,10 @@ async function remove(): Promise<void> {
         <SheetTitle class="sr-only">{{ editing ? '修改这笔' : '记一笔' }}</SheetTitle>
         <SheetDescription class="sr-only">填写金额与分类，然后保存到账簿</SheetDescription>
 
-        <SegmentedControl v-if="!editing" v-model="kind" :options="KINDS" label="记账类型" id-prefix="txn" />
-
-        <p v-else class="pb-2 font-mono text-[0.875rem] tracking-wide text-ink">
-          修改{{ KINDS.find((k) => k.value === kind)?.label }}
-          <span class="ml-2 text-[0.75rem] tracking-normal text-ink-faint">不可改类型</span>
-        </p>
+        <SegmentedControl
+          :model-value="kind" :options="KINDS" label="记账类型" id-prefix="txn"
+          @update:model-value="onKindChange"
+        />
       </SheetHeader>
 
       <!-- 分录行：事由在左，金额在右-->
@@ -370,15 +415,21 @@ async function remove(): Promise<void> {
             />
           </button>
 
-          <span
+          <input
             v-amount-change="amountDisplay"
-            class="num shrink-0 text-[2rem] leading-none font-medium tracking-tight"
+            type="text"
+            inputmode="decimal"
+            autocomplete="off"
+            placeholder="0.00"
+            aria-label="金额（元）"
+            :value="amountInput"
+            :style="{ width: `${Math.max(4, amountDisplay.length) + 0.75}ch` }"
+            class="num max-w-[65%] shrink-0 bg-transparent text-right text-[2rem] leading-none font-medium tracking-tight placeholder:text-ink-faint focus-visible:shadow-[inset_0_-2px_0_var(--ink)] focus-visible:outline-none"
             :class="amountEmpty ? 'text-ink-faint' : 'text-ink'"
-            aria-live="polite"
-            :aria-label="`金额 ${amountDisplay} 元`"
-          >
-            {{ amountDisplay }}
-          </span>
+            @input="onAmountInput"
+            @focus="amountPristine = false"
+            @keydown.enter="save"
+          />
         </div>
 
         <div class="perf mt-3"></div>

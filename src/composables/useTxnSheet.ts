@@ -12,7 +12,7 @@ export function openTxnSheet(): void {
   open.value = true
 }
 
-/** 编辑已有账目，不允许更改账目类型。 */
+/** 编辑已有账目，按原类型和金额回填。 */
 export function openTxnSheetForEdit(transaction: TransactionDto): void {
   editing.value = transaction
   open.value = true
