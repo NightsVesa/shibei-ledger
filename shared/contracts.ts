@@ -1,5 +1,14 @@
 /** 前后端共用的接口类型，仅包含类型定义。 */
-import type { AccountKind, AccountOwnerKind, AiProtocol, CategoryKind, RecurrenceFrequency, TransactionKind } from './domain.ts'
+import type {
+  AccountKind,
+  AccountOwnerKind,
+  AiProtocol,
+  CategoryKind,
+  FontPreset,
+  RecurrenceFrequency,
+  ThemePreset,
+  TransactionKind,
+} from './domain.ts'
 
 export interface MemberDto {
   id: string
@@ -7,6 +16,15 @@ export interface MemberDto {
   sortOrder: number
   archived: boolean
   transactionCount: number
+  theme?: ThemePreset
+  font?: FontPreset
+  hasBackgroundImage?: boolean
+  backgroundImageVersion?: string | null
+}
+
+export interface MemberBackgroundResponse {
+  backgroundImage: string | null
+  version: string | null
 }
 
 export interface MembersResponse {

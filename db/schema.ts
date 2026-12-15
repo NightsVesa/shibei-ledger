@@ -24,18 +24,40 @@ import {
   ACCOUNT_OWNER_KINDS,
   AI_PROTOCOLS,
   CATEGORY_KINDS,
+  FONT_PRESETS,
   RECURRENCE_FREQUENCIES,
+  THEME_PRESETS,
   TRANSACTION_KINDS,
   type AccountKind,
   type AccountOwnerKind,
   type AiProtocol,
   type CategoryKind,
+  type FontPreset,
   type RecurrenceFrequency,
+  type ThemePreset,
   type TransactionKind,
 } from '../shared/domain.ts'
 
-export { ACCOUNT_KINDS, ACCOUNT_OWNER_KINDS, AI_PROTOCOLS, CATEGORY_KINDS, RECURRENCE_FREQUENCIES, TRANSACTION_KINDS }
-export type { AccountKind, AccountOwnerKind, AiProtocol, CategoryKind, RecurrenceFrequency, TransactionKind }
+export {
+  ACCOUNT_KINDS,
+  ACCOUNT_OWNER_KINDS,
+  AI_PROTOCOLS,
+  CATEGORY_KINDS,
+  FONT_PRESETS,
+  RECURRENCE_FREQUENCIES,
+  THEME_PRESETS,
+  TRANSACTION_KINDS,
+}
+export type {
+  AccountKind,
+  AccountOwnerKind,
+  AiProtocol,
+  CategoryKind,
+  FontPreset,
+  RecurrenceFrequency,
+  ThemePreset,
+  TransactionKind,
+}
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 const updatedAt = () => timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
@@ -52,12 +74,22 @@ export const members = pgTable(
     name: text('name').notNull(),
     seedKey: text('seed_key'),
     sortOrder: integer('sort_order').notNull().default(0),
+    theme: text('theme').notNull().default('classic').$type<ThemePreset>(),
+    font: text('font').notNull().default('pixel').$type<FontPreset>(),
+    backgroundImage: text('background_image'),
+    backgroundImageUpdatedAt: timestamp('background_image_updated_at', { withTimezone: true }),
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     check('members_name_not_blank', sql`btrim(${t.name}) <> ''`),
+    check('members_theme_valid', sql`${t.theme} in (${inList(THEME_PRESETS)})`),
+    check('members_font_valid', sql`${t.font} in (${inList(FONT_PRESETS)})`),
+    check(
+      'members_background_image_valid',
+      sql`${t.backgroundImage} is null or (char_length(${t.backgroundImage}) <= 600000 and ${t.backgroundImage} ~ '^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/]+=*$')`,
+    ),
     index('members_active_idx').on(t.archivedAt, t.sortOrder),
     uniqueIndex('members_seed_key_unique').on(t.seedKey).where(sql`${t.seedKey} is not null`),
     uniqueIndex('members_active_name_unique').on(t.name).where(sql`${t.archivedAt} is null`),

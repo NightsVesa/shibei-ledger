@@ -27,6 +27,23 @@ export type RecurrenceFrequency = (typeof RECURRENCE_FREQUENCIES)[number]
 export const AI_PROTOCOLS = ['openai-compatible', 'openai', 'anthropic'] as const
 export type AiProtocol = (typeof AI_PROTOCOLS)[number]
 
+export const FONT_PRESETS = ['pixel', 'sans', 'serif', 'kaiti', 'mono'] as const
+export type FontPreset = (typeof FONT_PRESETS)[number]
+
+export const THEME_PRESETS = [
+  'classic',
+  'charcoal',
+  'linen',
+  'sage',
+  'slate',
+  'blush',
+  'snow',
+  'spring',
+  'sakura',
+  'starry',
+] as const
+export type ThemePreset = (typeof THEME_PRESETS)[number]
+
 /** 账户类型的中文名，界面直接取用 */
 export const ACCOUNT_KIND_LABELS: Record<AccountKind, string> = {
   cash: '现金',
@@ -47,4 +64,25 @@ export const AI_PROTOCOL_LABELS: Record<AiProtocol, string> = {
   'openai-compatible': 'OpenAI 兼容',
   openai: 'OpenAI',
   anthropic: 'Anthropic',
+}
+
+export const FONT_PRESET_LABELS: Record<FontPreset, string> = {
+  pixel: '点阵像素',
+  sans: '现代黑体',
+  serif: '人文宋体',
+  kaiti: '手写楷体',
+  mono: '等宽打字机',
+}
+
+export const THEME_PRESET_LABELS: Record<ThemePreset, string> = {
+  classic: '经典灰台面',
+  charcoal: '炭黑桌面',
+  linen: '原木暖沙',
+  sage: '青苔淡绿',
+  slate: '雾蓝晴空',
+  blush: '柔雾淡粉',
+  snow: '冬日飘雪',
+  spring: '新春红韵',
+  sakura: '春日落樱',
+  starry: '星夜静谧',
 }

@@ -29,6 +29,13 @@
       "when": 1796961046612,
       "tag": "0003_dual_member_ledger",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797316800000,
+      "tag": "0004_member_appearance",
+      "breakpoints": true
     }
   ]
 }
