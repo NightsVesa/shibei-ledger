@@ -2,13 +2,17 @@
 import '@fontsource/ibm-plex-mono/400.css'
 import '@fontsource/ibm-plex-mono/500.css'
 import './assets/main.css'
+import './assets/themes.css'
 
 import { createPinia } from 'pinia'
 import { createApp } from 'vue'
 import App from './App.vue'
 import { router } from './router'
+import { hydrateCachedAppearance } from './lib/appearance'
 import { recoverFromChunkError } from './lib/chunk-recovery'
 import { installMotion } from './lib/motion'
+
+hydrateCachedAppearance()
 
 window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault()

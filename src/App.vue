@@ -1,12 +1,17 @@
 <script setup lang="ts">
-/** 应用根组件，承载路由过渡与全局提示，避免切页时丢失提示。 */
+/** 应用根组件，承载路由过渡、动态背景氛围与全局提示，避免切页时丢失提示。 */
 import { RouterView } from 'vue-router'
 import { Toaster } from '@/components/ui/sonner'
 import BackgroundActivity from '@/components/BackgroundActivity.vue'
+import ThemeBackdrop from '@/components/ThemeBackdrop.vue'
+import { useAppearanceStore } from '@/stores/appearance'
+
+const appearance = useAppearanceStore()
 </script>
 
 <template>
   <BackgroundActivity />
+  <ThemeBackdrop :theme="appearance.theme" />
   <RouterView v-slot="{ Component }">
     <Transition name="page" mode="out-in">
       <component :is="Component" />

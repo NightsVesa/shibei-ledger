@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { ApiError, SESSION_EXPIRED_EVENT, api } from '@/lib/api'
 import { clearResourceCache } from '@/lib/resource-cache'
+import { useAppearanceStore } from '@/stores/appearance'
 import { useLedgerStore } from '@/stores/ledger'
 import { hasOfflineSession, localDb } from '@/lib/offline-db'
 
@@ -79,8 +80,9 @@ export const useSessionStore = defineStore('session', () => {
       // 服务端退出失败时仍须清空本地状态。
     }
     status.value = 'anonymous'
-    // 清空共享数据，避免重新登录后显示旧会话内容。
+    // 清空共享数据与个性化外观，避免重新登录后显示旧会话内容。
     useLedgerStore().reset()
+    useAppearanceStore().reset()
     // 清除未加密的本地资源缓存，避免退出后泄露账目。
     clearResourceCache()
     await localDb.transaction('rw', localDb.tables, async () => {

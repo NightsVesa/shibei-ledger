@@ -4,6 +4,7 @@ import { localDb } from '@/lib/offline-db'
 import { localQueries, onlineMutation, queueTransaction } from '@/lib/offline'
 import type { AiProtocol, RecurrenceFrequency, TransactionKind } from '@shared/domain'
 import type {
+  MemberBackgroundResponse,
   MemberDto, MembersResponse,
   AccountDto,
   AccountsResponse,
@@ -106,9 +107,20 @@ export const queries = {
   members: () => localQueries.members().then((local) => local ?? api.get<MembersResponse>('/api/members')),
   createMember: (input: { name: string }) =>
     onlineMutation(api.post<{ member: MemberDto }>('/api/members', input)),
-  updateMember: (id: string, input: Partial<Pick<MemberDto, 'name' | 'sortOrder' | 'archived'>>) =>
-    onlineMutation(api.patch<{ member: MemberDto }>(`/api/members/${id}`, clean(input))),
+  updateMember: (
+    id: string,
+    input: Partial<Pick<MemberDto, 'name' | 'sortOrder' | 'archived' | 'theme' | 'font'>>,
+  ) => onlineMutation(api.patch<{ member: MemberDto }>(`/api/members/${id}`, clean(input))),
   deleteMember: (id: string) => onlineMutation(api.delete<{ ok: true }>(`/api/members/${id}`)),
+  memberBackground: (id: string) => api.get<MemberBackgroundResponse>(`/api/members/${id}/background`),
+  uploadMemberBackground: (id: string, backgroundImage: string) =>
+    onlineMutation(
+      api.post<{ member: MemberDto; version: string }>(`/api/members/${id}/background`, {
+        backgroundImage,
+      }),
+    ),
+  deleteMemberBackground: (id: string) =>
+    onlineMutation(api.delete<{ member: MemberDto }>(`/api/members/${id}/background`)),
 
   summary: (month: string, recent = 0, owner = 'all') =>
     localQueries.summary(month, recent, owner).then((local) => local ?? api.get<SummaryResponse>(`/api/summary?month=${month}&recent=${recent}&owner=${encodeURIComponent(owner)}`)),
