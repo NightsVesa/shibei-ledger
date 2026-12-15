@@ -220,7 +220,7 @@ export const useAppearanceStore = defineStore('appearance', () => {
       if (token === bgSyncToken) {
         const entry = { dataUrl, version }
         memoryBackgrounds.set(member.id, entry)
-        await writeCachedBackground(member.id, entry)
+        void writeCachedBackground(member.id, entry)
       }
       await ledger.refresh()
     } catch (error) {
@@ -247,7 +247,7 @@ export const useAppearanceStore = defineStore('appearance', () => {
       await queries.deleteMemberBackground(member.id)
       if (token === bgSyncToken) {
         memoryBackgrounds.delete(member.id)
-        await removeCachedBackground(member.id)
+        void removeCachedBackground(member.id)
       }
       await ledger.refresh()
     } catch (error) {

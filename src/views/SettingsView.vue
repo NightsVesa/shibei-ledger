@@ -18,6 +18,7 @@ import { useSessionStore } from '@/stores/session'
 import { ACCOUNT_KIND_LABELS } from '@shared/domain'
 import type { AccountDto, CategoryDto, CategoryNodeDto } from '@shared/contracts'
 import MemberSection from '@/components/settings/MemberSection.vue'
+import AppearanceSection from '@/components/settings/AppearanceSection.vue'
 import AiChannelSection from '@/components/settings/AiChannelSection.vue'
 import BudgetSection from '@/components/settings/BudgetSection.vue'
 import ExportSection from '@/components/settings/ExportSection.vue'
@@ -149,6 +150,8 @@ async function logout(): Promise<void> {
 
     <div class="space-y-6">
       <ReceiptPaper flush><MemberSection /></ReceiptPaper>
+
+      <ReceiptPaper flush><AppearanceSection /></ReceiptPaper>
 
       <!-- 账户 -->
       <ReceiptPaper flush>
