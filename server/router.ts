@@ -16,6 +16,7 @@ import exportData from './export.ts'
 import health from './health.ts'
 import members from './members/index.ts'
 import member from './members/[id].ts'
+import memberBackground from './members/background.ts'
 import offline from './offline.ts'
 import recurring from './recurring/index.ts'
 import recurringRule from './recurring/[id].ts'
@@ -80,6 +81,10 @@ export function resolveApiRoute(url: string): ApiRoute | null {
 
   const exact = exactRoutes.get(segments.join('/'))
   if (exact) return { handler: exact, params: {} }
+
+  if (segments.length === 3 && segments[0] === 'members' && segments[2] === 'background') {
+    return { handler: memberBackground, params: { id: segments[1]! } }
+  }
 
   if (segments.length !== 2) return null
   const resource = resourceRoutes.get(segments[0]!)

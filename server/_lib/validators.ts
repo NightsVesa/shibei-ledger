@@ -5,7 +5,9 @@ import {
   ACCOUNT_OWNER_KINDS,
   AI_PROTOCOLS,
   CATEGORY_KINDS,
+  FONT_PRESETS,
   RECURRENCE_FREQUENCIES,
+  THEME_PRESETS,
   TRANSACTION_KINDS,
 } from '../../shared/domain.ts'
 import { ApiError, queryParam } from './http.ts'
@@ -36,6 +38,18 @@ export const memberUpdateSchema = z.object({
   name: memberName.optional(),
   sortOrder: z.number().int().min(0).max(100_000).optional(),
   archived: z.boolean().optional(),
+  theme: z.enum(THEME_PRESETS).optional(),
+  font: z.enum(FONT_PRESETS).optional(),
+})
+export const memberBackgroundSchema = z.object({
+  backgroundImage: z
+    .string()
+    .min(1, '背景图不能为空')
+    .max(600_000, '背景图体积过大，请重新选择')
+    .regex(
+      /^data:image\/(?:webp|jpeg|png);base64,[A-Za-z0-9+/]+=*$/,
+      '背景图仅支持 WebP、JPEG 或 PNG 格式',
+    ),
 })
 
 const dateKey = z

@@ -17,7 +17,17 @@ vi.mock('../../server/_lib/queries.ts', () => ({
   loadMember, loadMembers: async () => [member], loadPrimaryMemberId: async () => id,
 }))
 const id = '00000000-0000-4000-8000-000000000001'
-const member = { id, name: '小贝', archived: false, transactionCount: 2, sortOrder: 10 }
+const member = {
+  id,
+  name: '小贝',
+  archived: false,
+  transactionCount: 2,
+  sortOrder: 10,
+  theme: 'classic' as const,
+  font: 'pixel' as const,
+  hasBackgroundImage: false,
+  backgroundImageVersion: null,
+}
 
 async function request(method: string, body?: unknown) {
   let data = ''
@@ -56,4 +66,16 @@ test('名称与账目引用冲突映射为 409', async () => {
   transaction.mockRejectedValueOnce({ code: '23505' }).mockRejectedValueOnce({ code: '23503' })
   expect(await request('POST', { name: '我' })).toMatchObject({ status: 409, code: 'duplicate_member' })
   expect(await request('DELETE')).toMatchObject({ status: 409, code: 'member_in_use' })
+})
+
+test('PATCH 支持更新成员的个性化主题与字体，拒绝非法枚举', async () => {
+  const themed = { ...member, theme: 'snow' as const, font: 'kaiti' as const }
+  loadMember.mockResolvedValueOnce(themed)
+  expect(await request('PATCH', { theme: 'snow', font: 'kaiti' })).toEqual({ status: 200, member: themed })
+  expect(transaction.mock.lastCall?.[0]).toMatchObject([
+    { text: expect.stringContaining('lock table members') },
+    { text: expect.stringContaining('theme = coalesce'), args: expect.arrayContaining(['snow', 'kaiti']) },
+  ])
+  expect(await request('PATCH', { theme: 'neon-invalid' })).toMatchObject({ status: 400, code: 'invalid_input' })
+  expect(await request('PATCH', { font: 'comic-sans' })).toMatchObject({ status: 400, code: 'invalid_input' })
 })

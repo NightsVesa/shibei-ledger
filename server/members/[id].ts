@@ -9,10 +9,12 @@ const lastError = () => new ApiError(409, '至少保留一位活跃成员', 'las
 export default route({
   PATCH: async (req, res) => {
     const id = pathId(req)
-    const { name, sortOrder, archived } = parseBody(req, memberUpdateSchema)
+    const { name, sortOrder, archived, theme, font } = parseBody(req, memberUpdateSchema)
     const updated = await writeMembers([sql()`
       update members set name = coalesce(${name ?? null}, name),
         sort_order = coalesce(${sortOrder ?? null}::integer, sort_order),
+        theme = coalesce(${theme ?? null}, theme),
+        font = coalesce(${font ?? null}, font),
         archived_at = case ${archived ?? null}::boolean when true then now() when false then null else archived_at end,
         updated_at = now()
       where id = ${id} and case ${archived ?? null}::boolean

@@ -18,6 +18,7 @@ const KEY = 'router-access-key-0001'
 const protectedRoutes = [
   ['GET', '/api/members'], ['POST', '/api/members'],
   ['PATCH', `/api/members/${ID}`], ['DELETE', `/api/members/${ID}`],
+  ['GET', `/api/members/${ID}/background`], ['POST', `/api/members/${ID}/background`], ['DELETE', `/api/members/${ID}/background`],
   ['GET', '/api/accounts'], ['POST', '/api/accounts'],
   ['PATCH', `/api/accounts/${ID}`], ['DELETE', `/api/accounts/${ID}`],
   ['GET', '/api/ai-channels'], ['POST', '/api/ai-channels'], ['POST', '/api/ai-channels/test'],

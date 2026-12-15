@@ -256,14 +256,25 @@ export async function loadCategory(id: string): Promise<CategoryDto | null> {
 
 function memberQuery() {
   return db().select({
-    id: members.id, name: members.name, sortOrder: members.sortOrder, archivedAt: members.archivedAt,
+    id: members.id,
+    name: members.name,
+    sortOrder: members.sortOrder,
+    theme: members.theme,
+    font: members.font,
+    hasBackgroundImage: sql<boolean>`${members.backgroundImage} is not null`,
+    backgroundImageUpdatedAt: members.backgroundImageUpdatedAt,
+    archivedAt: members.archivedAt,
     transactionCount: sql<number>`(select count(*)::int from transactions t where t.member_id = members.id)`,
   }).from(members)
 }
 
 export function memberDtoFrom(row: Awaited<ReturnType<typeof memberQuery>>[number]): MemberDto {
-  const { archivedAt, ...rest } = row
-  return { ...rest, archived: archivedAt !== null }
+  const { archivedAt, backgroundImageUpdatedAt, ...rest } = row
+  return {
+    ...rest,
+    archived: archivedAt !== null,
+    backgroundImageVersion: backgroundImageUpdatedAt ? backgroundImageUpdatedAt.toISOString() : null,
+  }
 }
 
 export async function loadMembers() {
@@ -275,6 +286,21 @@ export async function loadMember(id: string) {
   const [row] = await memberQuery().where(eq(members.id, id))
   if (!row) throw new ApiError(404, '成员不存在', 'member_not_found')
   return memberDtoFrom(row)
+}
+
+export async function loadMemberBackground(id: string) {
+  const [row] = await db()
+    .select({
+      backgroundImage: members.backgroundImage,
+      backgroundImageUpdatedAt: members.backgroundImageUpdatedAt,
+    })
+    .from(members)
+    .where(eq(members.id, id))
+  if (!row) throw new ApiError(404, '成员不存在', 'member_not_found')
+  return {
+    backgroundImage: row.backgroundImage,
+    version: row.backgroundImageUpdatedAt ? row.backgroundImageUpdatedAt.toISOString() : null,
+  }
 }
 
 export async function loadPrimaryMemberId() {
