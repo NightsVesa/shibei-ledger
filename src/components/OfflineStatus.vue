@@ -53,7 +53,7 @@ onScopeDispose(() => {
 </script>
 
 <template>
-  <aside v-if="label" class="mx-auto flex max-w-[25rem] flex-wrap items-center justify-between gap-3 px-5 pt-3 text-xs text-ink-soft" role="status" aria-live="polite">
+  <aside v-if="label" class="counter-ink-soft mx-auto flex max-w-[25rem] flex-wrap items-center justify-between gap-3 px-5 pt-3 text-xs text-ink-soft" role="status" aria-live="polite">
     <span :title="syncError ?? undefined">{{ label }}</span>
     <button v-if="online && !syncing" type="button" class="shrink-0 underline underline-offset-4" @click="refresh">重试同步</button>
     <details v-if="syncError && online && !syncing" class="w-full">

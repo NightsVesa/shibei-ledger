@@ -140,14 +140,14 @@ function showMore(): void {
   <div class="px-3 pt-4 pb-6">
     <!-- 台面：页面身份与控件-->
     <header class="mb-3 flex items-center justify-between gap-3 px-2">
-      <h1 class="font-mono text-[0.9375rem] leading-none font-medium tracking-[0.06em] text-ink">
+      <h1 class="counter-ink font-mono text-[0.9375rem] leading-none font-medium tracking-[0.06em] text-ink">
         流水
       </h1>
       <MonthSwitcher v-model="month" />
     </header>
     <ScopeSwitcher />
     <button v-if="ledger.activeMembers.length <= 1 && ledger.currentScope !== 'all'" type="button"
-      class="machine mx-2 mb-3 py-1 underline" @click="ledger.setScope('all')">
+      class="machine counter-ink-soft mx-2 mb-3 py-1 underline" @click="ledger.setScope('all')">
       {{ ledger.ownerLabel(ledger.currentScope) }} · 返回全部
     </button>
 

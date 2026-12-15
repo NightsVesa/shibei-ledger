@@ -61,7 +61,7 @@ watch(() => ledger.revision, () => void page.load())
     </header>
     <ScopeSwitcher />
     <button v-if="ledger.activeMembers.length <= 1 && ledger.currentScope !== 'all'" type="button"
-      class="machine mx-2 mb-3 py-1 underline" @click="ledger.setScope('all')">
+      class="machine counter-ink-soft mx-2 mb-3 py-1 underline" @click="ledger.setScope('all')">
       {{ ledger.ownerLabel(ledger.currentScope) }} · 返回全部
     </button>
 

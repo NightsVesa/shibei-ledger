@@ -77,6 +77,14 @@
   --motion-quick: 150ms;
   --motion-page: 280ms;
   --motion-panel: 380ms;
+
+  /* 字体变量保留在 :root，便于用户按偏好切换且保持 Tailwind 工具类同步。 */
+  --app-font-mono:
+    'Shibei Dot', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas,
+    'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans SC', 'Microsoft YaHei', monospace;
+  --app-font-sans:
+    'Shibei Dot', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans',
+    'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
 }
 
 /* 原始变量保留在 :root，通过 @theme inline 映射，避免被 Tailwind 裁剪。 */
@@ -117,12 +125,8 @@
   --radius-xl: var(--radius-control);
 
   /* 点阵字体置于首位以覆盖系统中文字体，ASCII 回退到等宽字体。 */
-  --font-mono:
-    'Shibei Dot', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas,
-    'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans SC', 'Microsoft YaHei', monospace;
-  --font-sans:
-    'Shibei Dot', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans',
-    'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: var(--app-font-mono);
+  --font-sans: var(--app-font-sans);
 }
 
 @layer base {
