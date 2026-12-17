@@ -43,6 +43,8 @@ export const THEME_PRESETS = [
   'starry',
 ] as const
 export type ThemePreset = (typeof THEME_PRESETS)[number]
+/** 支持内置主题预设与远程推送的主题标识 */
+export type ThemeId = ThemePreset | (string & {})
 
 /** 账户类型的中文名，界面直接取用 */
 export const ACCOUNT_KIND_LABELS: Record<AccountKind, string> = {

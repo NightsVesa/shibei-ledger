@@ -6,9 +6,10 @@ import type {
   CategoryKind,
   FontPreset,
   RecurrenceFrequency,
-  ThemePreset,
+  ThemeId,
   TransactionKind,
 } from './domain.ts'
+export type { ThemeCatalogResponse, ThemeDefinition } from './themes.ts'
 
 export interface MemberDto {
   id: string
@@ -16,7 +17,7 @@ export interface MemberDto {
   sortOrder: number
   archived: boolean
   transactionCount: number
-  theme?: ThemePreset
+  theme?: ThemeId
   font?: FontPreset
   hasBackgroundImage?: boolean
   backgroundImageVersion?: string | null

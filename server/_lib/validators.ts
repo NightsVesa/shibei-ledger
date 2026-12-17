@@ -7,9 +7,9 @@ import {
   CATEGORY_KINDS,
   FONT_PRESETS,
   RECURRENCE_FREQUENCIES,
-  THEME_PRESETS,
   TRANSACTION_KINDS,
 } from '../../shared/domain.ts'
+import { THEME_ID_REGEX } from '../../shared/themes.ts'
 import { ApiError, queryParam } from './http.ts'
 
 /** 金额上限（分）：与 src/lib/money.ts 的 9 位整数输入上限对齐 */
@@ -38,7 +38,7 @@ export const memberUpdateSchema = z.object({
   name: memberName.optional(),
   sortOrder: z.number().int().min(0).max(100_000).optional(),
   archived: z.boolean().optional(),
-  theme: z.enum(THEME_PRESETS).optional(),
+  theme: z.string().regex(THEME_ID_REGEX, '主题标识格式不合法').optional(),
   font: z.enum(FONT_PRESETS).optional(),
 })
 export const memberBackgroundSchema = z.object({

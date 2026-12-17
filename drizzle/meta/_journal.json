@@ -36,6 +36,13 @@
       "when": 1797316800000,
       "tag": "0004_member_appearance",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797489600000,
+      "tag": "0005_flexible_member_theme",
+      "breakpoints": true
     }
   ]
 }

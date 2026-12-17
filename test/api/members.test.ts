@@ -68,14 +68,20 @@ test('名称与账目引用冲突映射为 409', async () => {
   expect(await request('DELETE')).toMatchObject({ status: 409, code: 'member_in_use' })
 })
 
-test('PATCH 支持更新成员的个性化主题与字体，拒绝非法枚举', async () => {
-  const themed = { ...member, theme: 'snow' as const, font: 'kaiti' as const }
+test('PATCH 支持更新成员的内置或远程推送主题与字体，拒绝非法格式', async () => {
+  const themed = { ...member, theme: 'snow', font: 'kaiti' as const }
   loadMember.mockResolvedValueOnce(themed)
   expect(await request('PATCH', { theme: 'snow', font: 'kaiti' })).toEqual({ status: 200, member: themed })
   expect(transaction.mock.lastCall?.[0]).toMatchObject([
     { text: expect.stringContaining('lock table members') },
     { text: expect.stringContaining('theme = coalesce'), args: expect.arrayContaining(['snow', 'kaiti']) },
   ])
-  expect(await request('PATCH', { theme: 'neon-invalid' })).toMatchObject({ status: 400, code: 'invalid_input' })
+
+  const pushed = { ...member, theme: 'mid-autumn-2026' }
+  loadMember.mockResolvedValueOnce(pushed)
+  expect(await request('PATCH', { theme: 'mid-autumn-2026' })).toEqual({ status: 200, member: pushed })
+
+  expect(await request('PATCH', { theme: 'Bad Theme!' })).toMatchObject({ status: 400, code: 'invalid_input' })
+  expect(await request('PATCH', { theme: '-leading-dash' })).toMatchObject({ status: 400, code: 'invalid_input' })
   expect(await request('PATCH', { font: 'comic-sans' })).toMatchObject({ status: 400, code: 'invalid_input' })
 })

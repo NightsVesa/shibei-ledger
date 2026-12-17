@@ -34,6 +34,7 @@ import {
   type CategoryKind,
   type FontPreset,
   type RecurrenceFrequency,
+  type ThemeId,
   type ThemePreset,
   type TransactionKind,
 } from '../shared/domain.ts'
@@ -55,6 +56,7 @@ export type {
   CategoryKind,
   FontPreset,
   RecurrenceFrequency,
+  ThemeId,
   ThemePreset,
   TransactionKind,
 }
@@ -74,7 +76,7 @@ export const members = pgTable(
     name: text('name').notNull(),
     seedKey: text('seed_key'),
     sortOrder: integer('sort_order').notNull().default(0),
-    theme: text('theme').notNull().default('classic').$type<ThemePreset>(),
+    theme: text('theme').notNull().default('classic').$type<ThemeId>(),
     font: text('font').notNull().default('pixel').$type<FontPreset>(),
     backgroundImage: text('background_image'),
     backgroundImageUpdatedAt: timestamp('background_image_updated_at', { withTimezone: true }),
@@ -84,7 +86,7 @@ export const members = pgTable(
   },
   (t) => [
     check('members_name_not_blank', sql`btrim(${t.name}) <> ''`),
-    check('members_theme_valid', sql`${t.theme} in (${inList(THEME_PRESETS)})`),
+    check('members_theme_valid', sql`${t.theme} ~ '^[a-z0-9][a-z0-9-]{0,47}$'`),
     check('members_font_valid', sql`${t.font} in (${inList(FONT_PRESETS)})`),
     check(
       'members_background_image_valid',
