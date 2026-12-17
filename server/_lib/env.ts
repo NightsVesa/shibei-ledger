@@ -96,3 +96,41 @@ export function sessionTtlDays(): number {
   if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 400) return 400
   return parsed
 }
+
+/** 官方远程主题目录默认地址；设为 off / false / 空串可完全关闭外网拉取。 */
+export const DEFAULT_THEME_FEED_URL =
+  'https://raw.githubusercontent.com/NightsVesa/shibei-ledger/main/themes/catalog.json'
+
+const DISABLED_FEED_VALUES = new Set(['', 'off', 'false', 'none', '0', 'disabled'])
+
+export function themeFeedUrl(): string | null {
+  const raw = process.env.THEME_FEED_URL
+  if (raw === undefined) return DEFAULT_THEME_FEED_URL
+
+  const trimmed = raw.trim()
+  if (DISABLED_FEED_VALUES.has(trimmed.toLowerCase())) return null
+
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol === 'https:') return parsed.toString()
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return parsed.toString()
+    }
+  } catch {
+    /* 非法地址安全降级为仅内置主题 */
+  }
+  return null
+}
+
+/** 远程主题目录服务端缓存时长（毫秒），默认 1 小时，范围 60 秒 ~ 24 小时。 */
+export function themeFeedTtlMs(): number {
+  const raw = process.env.THEME_FEED_TTL_SECONDS
+  if (!raw) return 3_600_000
+  const parsed = Number.parseInt(raw, 10)
+  if (!Number.isFinite(parsed) || parsed < 60) return 60_000
+  if (parsed > 86_400) return 86_400_000
+  return parsed * 1000
+}

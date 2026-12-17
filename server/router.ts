@@ -23,6 +23,7 @@ import recurringRule from './recurring/[id].ts'
 import runRecurring from './recurring/run.ts'
 import stats from './stats.ts'
 import summary from './summary.ts'
+import themeCatalog from './themes/catalog.ts'
 import transactions from './transactions/index.ts'
 import ocrTransaction from './transactions/ocr.ts'
 import transaction from './transactions/[id].ts'
@@ -46,6 +47,7 @@ const exactRoutes = new Map<string, Handler>([
   ['recurring/run', runRecurring],
   ['stats', stats],
   ['summary', summary],
+  ['themes/catalog', themeCatalog],
   ['transactions', transactions],
   ['transactions/ocr', ocrTransaction],
 ])

@@ -29,6 +29,7 @@
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "test:watch": "vitest",
+    "themes:check": "vitest run test/themes-catalog-file.test.ts",
     "font": "node scripts/build-font.mjs",
     "seed:demo": "node --env-file-if-exists=.env.local scripts/seed-demo.mjs"
   },
