@@ -9,11 +9,15 @@ import { useAppearanceStore } from '@/stores/appearance'
 import { useLedgerStore } from '@/stores/ledger'
 import type { MemberDto } from '@shared/contracts'
 
+import { BUILTIN_THEMES, type ThemeDefinition } from '@shared/themes'
+import { toDateKey } from '@/lib/date'
+
 vi.mock('@/lib/queries', () => ({
   queries: {
     accounts: vi.fn(),
     categories: vi.fn(),
     members: vi.fn(),
+    themeCatalog: vi.fn(),
     updateMember: vi.fn(),
     memberBackground: vi.fn(),
     uploadMemberBackground: vi.fn(),
@@ -64,6 +68,12 @@ beforeEach(async () => {
   vi.mocked(queries.accounts).mockResolvedValue({ accounts: [], netWorthCents: 0 })
   vi.mocked(queries.categories).mockResolvedValue({ all: [], tree: { expense: [], income: [] } })
   vi.mocked(queries.members).mockResolvedValue({ primaryMemberId: 'm1', members: makeMembers() })
+  vi.mocked(queries.themeCatalog).mockReset().mockResolvedValue({
+    catalogVersion: 'builtin',
+    fetchedAt: '2026-12-17T00:00:00.000Z',
+    source: 'builtin',
+    themes: [...BUILTIN_THEMES],
+  })
   vi.mocked(queries.memberBackground).mockResolvedValue({ backgroundImage: BG_ME, version: 'v1' })
   vi.mocked(queries.updateMember).mockReset().mockResolvedValue({ member: makeMembers()[0]! })
   vi.mocked(queries.uploadMemberBackground).mockReset().mockResolvedValue({
@@ -163,5 +173,67 @@ describe('useAppearanceStore 成员联动与持久化', () => {
     expect(appearance.font).toBe('pixel')
     expect(document.documentElement.hasAttribute('data-theme')).toBe(false)
     expect(document.documentElement.hasAttribute('data-font')).toBe(false)
+  })
+
+  test('同步远程主题目录、支持上新徽标清除、节日限定试用预览与忽略', async () => {
+    const today = toDateKey(new Date())
+    const remoteFestival: ThemeDefinition = {
+      id: 'winter-solstice',
+      version: 1,
+      name: '冬至暖汤',
+      badge: '冬至',
+      group: 'limited',
+      publishedAt: today,
+      palette: {
+        counter: '#271e1b',
+        counterInk: '#f8f2ea',
+        counterInkSoft: '#d5c6b8',
+        darkBackdrop: true,
+        gradient: 'linear-gradient(160deg, #211815 0%, #342722 100%)',
+      },
+      schedule: {
+        startsAt: today,
+        endsAt: today,
+        featured: true,
+        tagline: '冬至限定「冬至暖汤」已上线',
+      },
+      source: 'remote',
+    }
+
+    vi.mocked(queries.themeCatalog).mockResolvedValueOnce({
+      catalogVersion: '2026.12.21',
+      fetchedAt: new Date().toISOString(),
+      source: 'remote',
+      themes: [...BUILTIN_THEMES, remoteFestival],
+    })
+
+    const ledger = useLedgerStore()
+    ledger.members = makeMembers()
+    ledger.setDeviceMember('m2')
+
+    const appearance = useAppearanceStore()
+    await flushPromises()
+
+    expect(appearance.catalog.some((item) => item.id === 'winter-solstice')).toBe(true)
+    expect(appearance.hasUnseenThemes).toBe(true)
+    expect(appearance.activeCampaignTheme?.id).toBe('winter-solstice')
+
+    // 试用预览实时生效但不落库
+    appearance.startPreview('winter-solstice')
+    expect(appearance.previewTheme?.id).toBe('winter-solstice')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('winter-solstice')
+    expect(queries.updateMember).not.toHaveBeenCalled()
+
+    // 取消试用后恢复原主题
+    appearance.cancelPreview()
+    expect(appearance.previewTheme).toBeNull()
+    expect(document.documentElement.getAttribute('data-theme')).toBe('sakura')
+
+    // 标记已读后清除上新提示；忽略活动后隐藏提示条
+    appearance.markCatalogSeen()
+    expect(appearance.hasUnseenThemes).toBe(false)
+
+    appearance.dismissCampaign(remoteFestival)
+    expect(appearance.activeCampaignTheme).toBeNull()
   })
 })

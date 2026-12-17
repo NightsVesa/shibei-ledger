@@ -11,7 +11,7 @@ const appearance = useAppearanceStore()
 
 <template>
   <BackgroundActivity />
-  <ThemeBackdrop :theme="appearance.theme" />
+  <ThemeBackdrop :effect="appearance.activeTheme.effect ?? null" />
   <RouterView v-slot="{ Component }">
     <Transition name="page" mode="out-in">
       <component :is="Component" />

@@ -19,6 +19,7 @@ import type {
   RecurringRulesResponse,
   StatsResponse,
   SummaryResponse,
+  ThemeCatalogResponse,
   TransactionListResponse,
 } from '@shared/contracts'
 
@@ -105,6 +106,8 @@ export const queries = {
   session: () => api.get<{ authenticated: boolean }>('/api/auth/session'),
 
   members: () => localQueries.members().then((local) => local ?? api.get<MembersResponse>('/api/members')),
+  themeCatalog: (refresh = false) =>
+    api.get<ThemeCatalogResponse>(refresh ? '/api/themes/catalog?refresh=1' : '/api/themes/catalog'),
   createMember: (input: { name: string }) =>
     onlineMutation(api.post<{ member: MemberDto }>('/api/members', input)),
   updateMember: (
