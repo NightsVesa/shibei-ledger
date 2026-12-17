@@ -1,34 +1,44 @@
 <script setup lang="ts">
-/** 个性化外观与背景主题设置：默认折叠展示当前成员摘要，展开后支持字体、台面背景、节日氛围与自定义背景图配置。 */
+/**
+ * 个性化外观与背景主题设置：
+ * 默认折叠展示当前成员摘要与克制「上新」徽标，
+ * 展开后动态渲染内置与远程推送主题（限定推送 / 基础台面 / 节日氛围）、字体与自定义背景图。
+ */
 import { Check, ChevronDown, ChevronRight, ImagePlus, Trash2 } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import DisclosurePanel from '@/components/DisclosurePanel.vue'
 import ReceiptRule from '@/components/receipt/ReceiptRule.vue'
 import { ApiError } from '@/lib/api'
-import {
-  BASE_THEME_OPTIONS,
-  FONT_OPTIONS,
-  SEASONAL_THEME_OPTIONS,
-  getFontOption,
-  getThemeOption,
-} from '@/lib/appearance'
+import { FONT_OPTIONS, getFontOption, getThemeSwatchStyle } from '@/lib/appearance'
 import { compressBackgroundImage } from '@/lib/image-compress'
 import { online } from '@/lib/offline'
 import { useAppearanceStore } from '@/stores/appearance'
 import { useLedgerStore } from '@/stores/ledger'
 import type { FontPreset, ThemeId } from '@shared/domain'
+import type { ThemeDefinition } from '@shared/themes'
 
 const ledger = useLedgerStore()
 const appearance = useAppearanceStore()
 
 const expanded = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
+const sessionNewIds = ref<Set<string>>(new Set())
 
-const currentThemeName = computed(() => getThemeOption(appearance.theme).name)
+const currentThemeName = computed(() => appearance.activeTheme.name)
 const currentFontName = computed(() => getFontOption(appearance.font).name)
 const hasCustomBg = computed(
   () => Boolean(appearance.backgroundImage || appearance.activeMember?.hasBackgroundImage),
+)
+
+const limitedThemes = computed<ThemeDefinition[]>(() =>
+  appearance.visibleCatalog.filter((item) => item.group === 'limited'),
+)
+const baseThemes = computed<ThemeDefinition[]>(() =>
+  appearance.visibleCatalog.filter((item) => item.group === 'base'),
+)
+const seasonalThemes = computed<ThemeDefinition[]>(() =>
+  appearance.visibleCatalog.filter((item) => item.group === 'seasonal'),
 )
 
 const summaryText = computed(() => {
@@ -43,8 +53,20 @@ const controlsDisabled = computed(
   () => !online.value || !appearance.activeMember || appearance.saving || appearance.uploadingBackground,
 )
 
+function isNewTheme(id: string): boolean {
+  return sessionNewIds.value.has(id) || appearance.unseenThemeIds.includes(id)
+}
+
 function toggleExpanded(): void {
-  expanded.value = !expanded.value
+  const next = !expanded.value
+  expanded.value = next
+  if (next) {
+    if (appearance.unseenThemeIds.length > 0) {
+      sessionNewIds.value = new Set([...sessionNewIds.value, ...appearance.unseenThemeIds])
+      appearance.markCatalogSeen()
+    }
+    void appearance.syncCatalog()
+  }
 }
 
 async function selectFont(font: FontPreset): Promise<void> {
@@ -110,7 +132,15 @@ async function clearBackground(): Promise<void> {
       @click="toggleExpanded"
     >
       <span class="min-w-0 flex-1">
-        <span class="block font-mono text-[0.9375rem] font-medium text-ink">外观与主题</span>
+        <span class="flex items-center gap-1.5">
+          <span class="font-mono text-[0.9375rem] font-medium text-ink">外观与主题</span>
+          <span
+            v-if="appearance.hasUnseenThemes"
+            class="inline-flex items-center rounded-full bg-ink px-1.5 py-0.5 font-mono text-[0.625rem] leading-none text-paper"
+          >
+            上新
+          </span>
+        </span>
         <span class="machine mt-1 block truncate">{{ summaryText }}</span>
       </span>
       <span class="flex shrink-0 items-center gap-1 text-[0.75rem] text-ink-soft">
@@ -198,54 +228,12 @@ async function clearBackground(): Promise<void> {
 
         <ReceiptRule variant="perf" />
 
-        <!-- 基础台面背景 -->
-        <div>
-          <p class="receipt-label mb-2">基础台面背景</p>
-          <div class="grid grid-cols-3 gap-2">
-            <button
-              v-for="item in BASE_THEME_OPTIONS"
-              :key="item.id"
-              type="button"
-              class="rounded-[6px] border p-1.5 text-left transition-colors disabled:opacity-55"
-              :class="
-                appearance.theme === item.id
-                  ? 'border-ink bg-paper-sunk'
-                  : 'border-rule-soft active:bg-paper-sunk'
-              "
-              :aria-pressed="appearance.theme === item.id"
-              :disabled="controlsDisabled"
-              @click="selectTheme(item.id)"
-            >
-              <span
-                class="flex h-9 items-center justify-center rounded-[3px] p-1.5"
-                :style="{ backgroundColor: item.counter }"
-                aria-hidden="true"
-              >
-                <span class="flex h-5 w-4/5 flex-col justify-center gap-0.5 bg-paper px-1">
-                  <span class="block h-1 w-3/5 bg-ink" />
-                  <span class="block h-0.5 w-4/5 bg-ink-faint" />
-                </span>
-              </span>
-              <span class="mt-1.5 flex items-center justify-between gap-1 text-[0.75rem]">
-                <span class="truncate text-ink">{{ item.name }}</span>
-                <Check
-                  v-if="appearance.theme === item.id"
-                  :size="12"
-                  :stroke-width="2.2"
-                  class="shrink-0 text-ink"
-                  aria-hidden="true"
-                />
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <!-- 节日与氛围背景 -->
-        <div>
-          <p class="receipt-label mb-2">节日与氛围背景</p>
+        <!-- 远程推送的当季/限定主题 -->
+        <div v-if="limitedThemes.length > 0">
+          <p class="receipt-label mb-2">限定推送主题</p>
           <div class="grid grid-cols-2 gap-2">
             <button
-              v-for="item in SEASONAL_THEME_OPTIONS"
+              v-for="item in limitedThemes"
               :key="item.id"
               type="button"
               class="rounded-[6px] border p-1.5 text-left transition-colors disabled:opacity-55"
@@ -260,7 +248,7 @@ async function clearBackground(): Promise<void> {
             >
               <span
                 class="flex h-10 items-center justify-center rounded-[3px] p-1.5"
-                :style="{ backgroundColor: item.counter }"
+                :style="getThemeSwatchStyle(item)"
                 aria-hidden="true"
               >
                 <span class="flex h-5 w-4/5 flex-col justify-center gap-0.5 bg-paper px-1.5">
@@ -271,7 +259,114 @@ async function clearBackground(): Promise<void> {
               <span class="mt-1.5 flex items-center justify-between gap-1 text-[0.75rem]">
                 <span class="truncate text-ink">{{ item.name }}</span>
                 <span class="flex shrink-0 items-center gap-1 text-ink-faint">
-                  <span>{{ item.badge }}</span>
+                  <span
+                    v-if="isNewTheme(item.id)"
+                    class="rounded-[3px] bg-ink px-1 py-px font-mono text-[0.625rem] leading-none text-paper"
+                  >
+                    新
+                  </span>
+                  <span>{{ item.archived ? '已下架' : item.badge }}</span>
+                  <Check
+                    v-if="appearance.theme === item.id"
+                    :size="12"
+                    :stroke-width="2.2"
+                    class="text-ink"
+                    aria-hidden="true"
+                  />
+                </span>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 基础台面背景 -->
+        <div>
+          <p class="receipt-label mb-2">基础台面背景</p>
+          <div class="grid grid-cols-3 gap-2">
+            <button
+              v-for="item in baseThemes"
+              :key="item.id"
+              type="button"
+              class="rounded-[6px] border p-1.5 text-left transition-colors disabled:opacity-55"
+              :class="
+                appearance.theme === item.id
+                  ? 'border-ink bg-paper-sunk'
+                  : 'border-rule-soft active:bg-paper-sunk'
+              "
+              :aria-pressed="appearance.theme === item.id"
+              :disabled="controlsDisabled"
+              @click="selectTheme(item.id)"
+            >
+              <span
+                class="flex h-9 items-center justify-center rounded-[3px] p-1.5"
+                :style="getThemeSwatchStyle(item)"
+                aria-hidden="true"
+              >
+                <span class="flex h-5 w-4/5 flex-col justify-center gap-0.5 bg-paper px-1">
+                  <span class="block h-1 w-3/5 bg-ink" />
+                  <span class="block h-0.5 w-4/5 bg-ink-faint" />
+                </span>
+              </span>
+              <span class="mt-1.5 flex items-center justify-between gap-1 text-[0.75rem]">
+                <span class="truncate text-ink">{{ item.name }}</span>
+                <span class="flex shrink-0 items-center gap-1">
+                  <span
+                    v-if="isNewTheme(item.id)"
+                    class="rounded-[3px] bg-ink px-1 py-px font-mono text-[0.625rem] leading-none text-paper"
+                  >
+                    新
+                  </span>
+                  <Check
+                    v-if="appearance.theme === item.id"
+                    :size="12"
+                    :stroke-width="2.2"
+                    class="shrink-0 text-ink"
+                    aria-hidden="true"
+                  />
+                </span>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 节日与氛围背景 -->
+        <div>
+          <p class="receipt-label mb-2">节日与氛围背景</p>
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              v-for="item in seasonalThemes"
+              :key="item.id"
+              type="button"
+              class="rounded-[6px] border p-1.5 text-left transition-colors disabled:opacity-55"
+              :class="
+                appearance.theme === item.id
+                  ? 'border-ink bg-paper-sunk'
+                  : 'border-rule-soft active:bg-paper-sunk'
+              "
+              :aria-pressed="appearance.theme === item.id"
+              :disabled="controlsDisabled"
+              @click="selectTheme(item.id)"
+            >
+              <span
+                class="flex h-10 items-center justify-center rounded-[3px] p-1.5"
+                :style="getThemeSwatchStyle(item)"
+                aria-hidden="true"
+              >
+                <span class="flex h-5 w-4/5 flex-col justify-center gap-0.5 bg-paper px-1.5">
+                  <span class="block h-1 w-1/2 bg-ink" />
+                  <span class="block h-0.5 w-3/4 bg-ink-faint" />
+                </span>
+              </span>
+              <span class="mt-1.5 flex items-center justify-between gap-1 text-[0.75rem]">
+                <span class="truncate text-ink">{{ item.name }}</span>
+                <span class="flex shrink-0 items-center gap-1 text-ink-faint">
+                  <span
+                    v-if="isNewTheme(item.id)"
+                    class="rounded-[3px] bg-ink px-1 py-px font-mono text-[0.625rem] leading-none text-paper"
+                  >
+                    新
+                  </span>
+                  <span>{{ item.archived ? '已下架' : item.badge }}</span>
                   <Check
                     v-if="appearance.theme === item.id"
                     :size="12"

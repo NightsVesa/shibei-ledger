@@ -11,11 +11,15 @@ import { compressBackgroundImage } from '@/lib/image-compress'
 import { useLedgerStore } from '@/stores/ledger'
 import type { MemberDto } from '@shared/contracts'
 
+import { BUILTIN_THEMES, type ThemeDefinition } from '@shared/themes'
+import { toDateKey } from '@/lib/date'
+
 vi.mock('@/lib/queries', () => ({
   queries: {
     accounts: vi.fn(),
     categories: vi.fn(),
     members: vi.fn(),
+    themeCatalog: vi.fn(),
     updateMember: vi.fn(),
     memberBackground: vi.fn(),
     uploadMemberBackground: vi.fn(),
@@ -70,6 +74,12 @@ beforeEach(async () => {
   vi.mocked(queries.accounts).mockResolvedValue({ accounts: [], netWorthCents: 0 })
   vi.mocked(queries.categories).mockResolvedValue({ all: [], tree: { expense: [], income: [] } })
   vi.mocked(queries.members).mockResolvedValue({ primaryMemberId: 'm1', members: makeMembers() })
+  vi.mocked(queries.themeCatalog).mockReset().mockResolvedValue({
+    catalogVersion: 'builtin',
+    fetchedAt: '2026-12-17T00:00:00.000Z',
+    source: 'builtin',
+    themes: [...BUILTIN_THEMES],
+  })
   vi.mocked(queries.updateMember).mockReset().mockResolvedValue({ member: makeMembers()[0]! })
   vi.mocked(queries.memberBackground).mockReset().mockResolvedValue({ backgroundImage: null, version: null })
   vi.mocked(queries.uploadMemberBackground).mockReset().mockResolvedValue({
@@ -161,6 +171,66 @@ describe('AppearanceSection 设置面板', () => {
     await flushPromises()
     expect(queries.deleteMemberBackground).toHaveBeenCalledWith('m2')
     expect(document.documentElement.hasAttribute('data-has-bg-image')).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  test('存在远程上新限定主题时显示上新徽标，展开后标记已读并支持选用', async () => {
+    const today = toDateKey(new Date())
+    const remoteTheme: ThemeDefinition = {
+      id: 'mid-autumn-2026',
+      version: 1,
+      name: '桂影明月',
+      badge: '中秋',
+      group: 'limited',
+      publishedAt: today,
+      palette: {
+        counter: '#1b2338',
+        counterInk: '#f6f1e4',
+        counterInkSoft: '#c6c0ad',
+        darkBackdrop: true,
+      },
+      schedule: {
+        startsAt: today,
+        endsAt: today,
+        featured: true,
+        tagline: '中秋限定「桂影明月」已上线',
+      },
+      source: 'remote',
+    }
+    vi.mocked(queries.themeCatalog).mockResolvedValueOnce({
+      catalogVersion: '2026.09.20',
+      fetchedAt: new Date().toISOString(),
+      source: 'remote',
+      themes: [...BUILTIN_THEMES, remoteTheme],
+    })
+
+    const ledger = useLedgerStore()
+    ledger.members = makeMembers()
+    ledger.setDeviceMember('m1')
+
+    const wrapper = mount(AppearanceSection)
+    await flushPromises()
+
+    const toggle = wrapper.get('button[aria-controls="appearance-settings-panel"]')
+    expect(toggle.text()).toContain('上新')
+
+    // 展开后清除折叠区上新徽标，限定推送区展示「桂影明月」
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(toggle.text()).not.toContain('上新')
+    expect(wrapper.text()).toContain('限定推送主题')
+    expect(wrapper.text()).toContain('桂影明月')
+
+    const remoteBtn = wrapper.findAll('button').find((b) => b.text().includes('桂影明月'))!
+    vi.mocked(queries.members).mockResolvedValueOnce({
+      primaryMemberId: 'm1',
+      members: [{ ...makeMembers()[0]!, theme: 'mid-autumn-2026' }, makeMembers()[1]!],
+    })
+    await remoteBtn.trigger('click')
+    await flushPromises()
+    expect(queries.updateMember).toHaveBeenCalledWith('m1', { theme: 'mid-autumn-2026' })
+    expect(document.documentElement.getAttribute('data-theme')).toBe('mid-autumn-2026')
 
     wrapper.unmount()
   })

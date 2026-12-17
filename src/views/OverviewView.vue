@@ -11,6 +11,7 @@ import ReceiptRule from '@/components/receipt/ReceiptRule.vue'
 import ReceiptTotal from '@/components/receipt/ReceiptTotal.vue'
 import ScopeSwitcher from '@/components/ScopeSwitcher.vue'
 import MonthSwitcher from '@/components/MonthSwitcher.vue'
+import ThemeCampaignBanner from '@/components/ThemeCampaignBanner.vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { openTxnSheetForEdit } from '@/composables/useTxnSheet'
@@ -118,6 +119,7 @@ onMounted(() => {
     </div>
 
     <ScopeSwitcher />
+    <ThemeCampaignBanner />
     <button v-if="ledger.activeMembers.length <= 1 && ledger.currentScope !== 'all'" type="button"
       class="machine counter-ink-soft mx-2 mb-3 py-1 underline" @click="ledger.setScope('all')">
       {{ ledger.ownerLabel(ledger.currentScope) }} · 返回全部
