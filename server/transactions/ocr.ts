@@ -8,7 +8,7 @@ import {
   buildOcrSummary,
   extractBillFromOcr,
 } from '../_lib/ocr-bill.ts'
-import { todayInAppZone } from '../_lib/period.ts'
+import { nowTimeInAppZone, todayInAppZone } from '../_lib/period.ts'
 import { loadTransaction } from '../_lib/queries.ts'
 import { assertLoginAllowed, recordLoginFailure, recordLoginSuccess } from '../_lib/rate-limit.ts'
 import { ApiError, json, parseBody, route, type ApiRequest, type ApiResponse } from '../_lib/route.ts'
@@ -72,12 +72,15 @@ export default route(
       }
 
       const { categories: activeCategories, accounts: activeAccounts, members } = await loadActiveCatalog()
-      const today = todayInAppZone()
+      const now = new Date()
+      const today = todayInAppZone(now)
+      const currentTime = nowTimeInAppZone(now)
 
       const parsed = await extractBillFromOcr(
         {
           ocrText: input.ocrText,
           today,
+          currentTime,
           categories: activeCategories,
           accounts: activeAccounts,
           members,

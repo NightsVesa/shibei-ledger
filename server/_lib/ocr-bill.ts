@@ -37,6 +37,8 @@ export interface OcrExtractionContext {
   defaultMember?: string
   ocrText: string
   today: string
+  /** 当前 24 小时制时刻（HH:mm），供支付成功页等缺少交易时刻的截图判断早午晚餐 */
+  currentTime?: string
   categories: readonly OcrCategoryOption[]
   accounts: readonly OcrAccountOption[]
   /** 调用方显式覆盖日期（YYYY-MM-DD） */
@@ -53,6 +55,7 @@ const rawModelBillSchema = z.object({
   amount: z.union([z.number(), z.string()]).nullable().optional(),
   amountCents: z.number().int().optional(),
   occurredOn: z.string().nullable().optional(),
+  occurredTime: z.string().nullable().optional(),
   merchant: z.string().nullable().optional(),
   item: z.string().nullable().optional(),
   paymentMethod: z.string().nullable().optional(),
@@ -127,7 +130,7 @@ const SYSTEM_PROMPT = `根据 iOS 截图 OCR 文本提取一笔已发生的交�
 - 优先取本笔的“实付款、实付金额、实际支付、已支付、已付款、实收、退款到账”金额，包括“已支付 0.99 元”这种不带负号的支出。其次是单笔交易标题下带正负号的金额。已完成订单的“合计、到手”仅在上下文能确认是最终付款时使用。
 - 同一笔明细重复显示金额只取一次。忽略原价、应付金额、优惠、累计省钱、积分、里程、卡尾号和单号。有多个互相冲突的实付金额且无法消歧时返回 isBill:false。
 - amount 填正数，单位元，最多两位小数。kind 为 expense（付款）、income（收款、退款到账）或 transfer（明确的本人账户间划转）。
-- occurredOn 取本笔付款、交易或到账日期。缺少这类日期时可取订单的骑行或乘车日期；订单时间只有在能对应到已完成的这笔交易时才用。格式为 YYYY-MM-DD，只有状态栏时刻或日期无法确认时填 null。
+- occurredOn 取本笔付款、交易或到账日期。缺少这类日期时可取订单的骑行或乘车日期；订单时间只有在能对应到已完成的这笔交易时才用。格式为 YYYY-MM-DD，只有状态栏时刻或日期无法确认时填 null。occurredTime 取原文明确出现的本笔交易、支付或下单时刻（24 小时制 HH:mm），只有状态栏时刻或原文无明确时刻时填 null。
 
 【商户、商品与支付方式】
 - 商户 merchant 取实际商户或收款方，商品 item 只写具体商品、服务或行程。两者分别填写，缺少证据填 null。忽略广告、按钮、问卷原句、物流地址、收钱码等通用说明和单号；可纠正明显的 OCR 字形错误，如“闹鱼”→“闲鱼”。
@@ -138,7 +141,7 @@ const SYSTEM_PROMPT = `根据 iOS 截图 OCR 文本提取一笔已发生的交�
 - 只选可用分类。按实际商品或服务选有依据的二级分类（格式为“一级分类 > 二级分类”），商品不明时按商户用途选择有依据的一级分类。无法判断或为转账时，categoryPath 填 null。时间、金额和平台名本身不足以推断用途。
 - 生鲜超市、菜市场等生鲜采买，若商品说明为空或仅重复门店名，item 填 null，优先选“买菜、生鲜、食材”等可用的通用子类；没有通用子类则直接选一级“餐饮”。只有明细明确写了苹果、零食等具体商品，才选“水果、零食”等对应子类。平台贴纸、推荐标签和消费时段都不能作为商品依据。
 - 例：某生鲜超市，商品说明仍是店名，可选分类有“餐饮 > 晚餐、水果、零食”和“购物 > 日用品”，则 categoryPath 填“餐饮”。
-- 只有确认购买的是餐食，才按时段细分早午晚餐。单车、公交地铁、网约车匹配对应交通子类。笔记本清灰匹配维修或数码，电热水壶匹配家居家电。
+- 只有确认购买的是餐食，才按时段细分早午晚餐：优先看原文明确的交易/支付/下单时刻（24 小时制）；若原文缺少交易时刻（如支付成功页），参考“当前时间参考”的 24 小时制时刻，不要把 12 小时制状态栏时刻误判为上午。时段参考：05:00–10:30 为早餐，10:30–15:30 为午餐，16:30–22:00 为晚餐；22:00–次日 04:59 若可选分类含“夜宵”则选“夜宵”，否则 22:00–23:59 归“晚餐”；非正餐过渡时段或无法确认时，按商品选饮料/零食或直接选一级“餐饮”。商品或商户已明确写明餐点（如“早餐套餐”“晚餐”）时以商品说明为准。单车、公交地铁、网约车匹配对应交通子类。笔记本清灰匹配维修或数码，电热水壶匹配家居家电。
 
 【输出格式】
 {
@@ -146,6 +149,7 @@ const SYSTEM_PROMPT = `根据 iOS 截图 OCR 文本提取一笔已发生的交�
   "kind": "expense",
   "amount": 36.63,
   "occurredOn": "2026-12-04",
+  "occurredTime": "18:30",
   "merchant": "商户名或 null",
   "item": "核心商品/服务或 null",
   "paymentMethod": "原始支付方式文本或 null",
@@ -195,6 +199,7 @@ const FEW_SHOT_ASSISTANT_1 = JSON.stringify({
   kind: 'expense',
   amount: 6.5,
   occurredOn: '2026-12-04',
+  occurredTime: '08:15',
   merchant: '早安包子铺',
   item: null,
   paymentMethod: '某银行储蓄卡（1234）',
@@ -243,6 +248,7 @@ const FEW_SHOT_ASSISTANT_2 = JSON.stringify({
   kind: 'expense',
   amount: 36.63,
   occurredOn: null,
+  occurredTime: null,
   merchant: '某品牌厨电自营旗舰店',
   item: '1.8L 304钢电热水壶',
   paymentMethod: '在线支付',
@@ -285,6 +291,7 @@ const FEW_SHOT_ASSISTANT_3 = JSON.stringify({
   kind: 'expense',
   amount: 0.99,
   occurredOn: '2026-12-06',
+  occurredTime: '18:20',
   merchant: '美团单车',
   item: '骑行 2km',
   paymentMethod: null,
@@ -296,8 +303,12 @@ const FEW_SHOT_ASSISTANT_3 = JSON.stringify({
 
 /** 构造发往大模型的完整提示词消息序列。 */
 export function buildOcrBillMessages(ctx: OcrExtractionContext): ChatMessage[] {
+  const timeReference = ctx.currentTime
+    ? `当前时间参考：${ctx.today} ${ctx.currentTime}（24小时制；仅作参考：若原文没有出现年月日，occurredOn 必须返回 null；若原文确认是餐食但缺少支付/下单时刻，可参考此时刻判断早午晚餐）`
+    : `当前日期参考：${ctx.today}（仅作参考；若原文没有出现年月日，occurredOn 必须返回 null）`
+
   const userContent = [
-    `当前日期参考：${ctx.today}（仅作参考；若原文没有出现年月日，occurredOn 必须返回 null）`,
+    timeReference,
     '',
     '【可选支出分类】',
     formatCategoryPromptSection(ctx.categories, 'expense'),
@@ -399,6 +410,102 @@ export function normalizeDateKey(input: string | null | undefined): string | nul
   if (day > maxDay) return null
 
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+/** 解析 24 小时制时刻（HH:mm 或 HH:mm:ss）为自午夜起的分钟数；无效则返回 null。 */
+export function normalizeTimeMinutes(input: string | null | undefined): number | null {
+  if (!input) return null
+  const trimmed = input.trim().normalize('NFKC')
+  if (!trimmed) return null
+
+  const match = trimmed.match(/(?:^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?(?=$|[^\d])/)
+  if (!match) return null
+  const hour = Number.parseInt(match[1]!, 10)
+  const minute = Number.parseInt(match[2]!, 10)
+  return hour * 60 + minute
+}
+
+/** 仅提取紧跟完整年月日后的交易时刻，避免把手机状态栏时间误认为正文交易时间。 */
+function extractExplicitTimeFromOcr(ocrText: string): number | null {
+  const text = ocrText.normalize('NFKC').replace(/[–—−]/g, '-')
+  const re = /\d{4}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?(?:[T\s,，]+)([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?/g
+  const found = new Set<number>()
+  for (const match of text.matchAll(re)) {
+    const hour = Number.parseInt(match[1]!, 10)
+    const minute = Number.parseInt(match[2]!, 10)
+    found.add(hour * 60 + minute)
+  }
+  return found.size === 1 ? [...found][0]! : null
+}
+
+type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'lateNight'
+
+const MEAL_SLOT_SPECS: readonly { slot: MealSlot; seedKey: string; name: string }[] = [
+  { slot: 'breakfast', seedKey: 'expense.dining.breakfast', name: '早餐' },
+  { slot: 'lunch', seedKey: 'expense.dining.lunch', name: '午餐' },
+  { slot: 'dinner', seedKey: 'expense.dining.dinner', name: '晚餐' },
+  { slot: 'lateNight', seedKey: 'expense.dining.lateNight', name: '夜宵' },
+]
+
+const EXPLICIT_MEAL_WORD_RE = /早餐|早饭|早点|午餐|午饭|中餐|晚餐|晚饭|夜宵|宵夜/
+
+function isMealSlotCategory(cat: CategoryEntry): boolean {
+  const norm = normalizeToken(cat.name)
+  return MEAL_SLOT_SPECS.some((spec) => cat.seedKey === spec.seedKey || norm === spec.name)
+}
+
+function expectedMealSlotsForMinutes(totalMinutes: number): readonly MealSlot[] {
+  if (totalMinutes >= 5 * 60 && totalMinutes < 10 * 60 + 30) return ['breakfast']
+  if (totalMinutes >= 10 * 60 + 30 && totalMinutes < 15 * 60 + 30) return ['lunch']
+  if (totalMinutes >= 16 * 60 + 30 && totalMinutes < 22 * 60) return ['dinner']
+  if (totalMinutes >= 22 * 60) return ['lateNight', 'dinner']
+  if (totalMinutes < 5 * 60) return ['lateNight']
+  return []
+}
+
+function findMealSlotCategory(
+  slot: MealSlot,
+  current: CategoryEntry,
+  catalog: readonly CategoryEntry[],
+): CategoryEntry | null {
+  const spec = MEAL_SLOT_SPECS.find((s) => s.slot === slot)!
+  const expenses = catalog.filter((c) => c.kind === 'expense')
+  const sameParent = current.parentId
+    ? expenses.filter((c) => c.parentId === current.parentId)
+    : expenses
+  const matchIn = (list: readonly CategoryEntry[]) =>
+    list.find((c) => c.seedKey === spec.seedKey) ??
+    list.find((c) => normalizeToken(c.name) === spec.name) ??
+    null
+  return matchIn(sameParent) ?? matchIn(expenses)
+}
+
+/** 仅当模型已归入早/午/晚餐/夜宵且商品未显式指定餐点时，按可靠 24 小时时刻校正时段错配。 */
+function alignMealCategoryByTime(
+  category: CategoryEntry | null,
+  raw: RawModelBill,
+  ctx: OcrExtractionContext,
+  occurredOn: string,
+  dateFallback: boolean,
+  catalog: readonly CategoryEntry[],
+): CategoryEntry | null {
+  if (!category || category.kind !== 'expense' || !isMealSlotCategory(category)) return category
+
+  const explicitHint = `${raw.merchant ?? ''} ${raw.item ?? ''}`
+  if (EXPLICIT_MEAL_WORD_RE.test(explicitHint)) return category
+
+  const explicitOcrMinutes = extractExplicitTimeFromOcr(ctx.ocrText)
+  const modelMinutes = !dateFallback || !ctx.currentTime ? normalizeTimeMinutes(raw.occurredTime) : null
+  const fallbackNowMinutes = occurredOn === ctx.today ? normalizeTimeMinutes(ctx.currentTime) : null
+  const refMinutes = explicitOcrMinutes ?? modelMinutes ?? fallbackNowMinutes
+  if (refMinutes === null) return category
+
+  const preferredSlots = expectedMealSlotsForMinutes(refMinutes)
+  for (const slot of preferredSlots) {
+    const matched = findMealSlotCategory(slot, category, catalog)
+    if (matched) return matched
+  }
+  return category
 }
 
 function normalizeToken(value: string): string {
@@ -685,7 +792,14 @@ export function resolveOcrBill(
   const dateFallback = !ctx.overrideOccurredOn && modelDate === null
 
   const categoryCatalog = buildCategoryCatalog(ctx.categories)
-  const category = resolveCategory(kind, raw.categoryPath, categoryCatalog)
+  const category = alignMealCategoryByTime(
+    resolveCategory(kind, raw.categoryPath, categoryCatalog),
+    raw,
+    ctx,
+    occurredOn,
+    dateFallback,
+    categoryCatalog,
+  )
 
   const overrideAccount = ctx.overrideAccountId
     ? ctx.accounts.find((a) => a.id === ctx.overrideAccountId) ?? null

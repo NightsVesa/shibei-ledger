@@ -251,7 +251,10 @@ describe('AI 渠道接口', () => {
     expect(savedTest.body.ok).toBe(true)
     expect(savedTest.body.summary).toContain('预览：支出 ¥28.50')
     expect(mockExtractBill).toHaveBeenLastCalledWith(
-      expect.objectContaining({ ocrText: '早安包子铺 -28.50 零钱' }),
+      expect.objectContaining({
+        ocrText: '早安包子铺 -28.50 零钱',
+        currentTime: expect.stringMatching(/^\d{2}:\d{2}$/),
+      }),
       expect.objectContaining({
         channel: {
           protocol: 'openai-compatible',

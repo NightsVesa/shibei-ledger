@@ -6,7 +6,7 @@ import type { AiChannelConfig } from '../_lib/ai.ts'
 import { loadActiveCatalog } from '../_lib/ai-channels.ts'
 import { db } from '../_lib/db.ts'
 import { buildOcrSummary, extractBillFromOcr } from '../_lib/ocr-bill.ts'
-import { todayInAppZone } from '../_lib/period.ts'
+import { nowTimeInAppZone, todayInAppZone } from '../_lib/period.ts'
 import { ApiError, json, parseBody, route } from '../_lib/route.ts'
 import { aiChannelTestSchema } from '../_lib/validators.ts'
 
@@ -40,13 +40,16 @@ export default route({
     }
 
     const { categories, accounts, members } = await loadActiveCatalog()
-    const today = todayInAppZone()
+    const now = new Date()
+    const today = todayInAppZone(now)
+    const currentTime = nowTimeInAppZone(now)
     const startedAt = Date.now()
 
     const parsed = await extractBillFromOcr(
       {
         ocrText: input.ocrText,
         today,
+        currentTime,
         categories,
         accounts,
         members,

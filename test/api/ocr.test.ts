@@ -7,12 +7,14 @@ import {
   buildOcrSummary,
   resolveOcrOwner,
   normalizeDateKey,
+  normalizeTimeMinutes,
   parseAmountToCents,
   parseOcrModelJson,
   resolveOcrBill,
   type OcrAccountOption,
   type OcrCategoryOption,
 } from '../../server/_lib/ocr-bill.ts'
+import { nowTimeInAppTimeZone } from '../../server/_lib/period.ts'
 import {
   callAiJson,
   extractJsonText,
@@ -374,13 +376,146 @@ describe('OCR 账单提示词与结果映射引擎', () => {
     expect(messages[0]?.content).toContain('字段必须来自同一条记录')
     expect(messages[0]?.content).toContain('出现多笔且无法确定目标')
     expect(messages[0]?.content).toContain('只有确认购买的是餐食，才按时段细分早午晚餐')
+    expect(messages[0]?.content).toContain('05:00–10:30 为早餐')
+    expect(messages[0]?.content).toContain('16:30–22:00 为晚餐')
     expect(messages[0]?.content).toContain('没有通用子类则直接选一级“餐饮”')
     expect(messages[0]?.content).toContain('卡路里粉碎机')
     expect(messages[0]?.content).toContain('共享单车')
+    expect(messages.at(-1)?.content).toContain('当前日期参考：2026-12-05')
     expect(messages.at(-1)?.content).toContain('餐饮 > 早餐、零食、水果')
     expect(messages.at(-1)?.content).toContain('交通 > 打车、单车')
     expect(messages.at(-1)?.content).toContain('- 微信钱包 (ewallet)')
     expect(messages.at(-1)?.content).toContain('拼多多\n-29.49\n零钱')
+
+    const withTime = buildOcrBillMessages({
+      ocrText: '支付成功\n老王面馆\n¥24.00',
+      today: '2026-12-05',
+      currentTime: '18:35',
+      categories: SAMPLE_CATEGORIES,
+      accounts: SAMPLE_ACCOUNTS,
+    })
+    expect(withTime.at(-1)?.content).toContain('当前时间参考：2026-12-05 18:35（24小时制')
+  })
+
+  test('餐点时段校正：支付成功页按当前 24 小时制时刻纠偏，正文交易时间与显式商品名优先', () => {
+    // 校验 24 小时制格式化（含午夜 00:05 不能变成 24:05）
+    expect(nowTimeInAppTimeZone('Asia/Shanghai', new Date('2026-12-17T16:05:00.000Z'))).toBe('00:05')
+    expect(nowTimeInAppTimeZone('Asia/Shanghai', new Date('2026-12-17T10:35:00.000Z'))).toBe('18:35')
+    expect(normalizeTimeMinutes('18:35')).toBe(18 * 60 + 35)
+    expect(normalizeTimeMinutes('25:00')).toBeNull()
+
+    const mealCategories: OcrCategoryOption[] = [
+      ...SAMPLE_CATEGORIES,
+      { id: 'cat-lunch', name: '午餐', kind: 'expense', parentId: 'cat-dining', seedKey: 'expense.dining.lunch' },
+      { id: 'cat-dinner', name: '晚餐', kind: 'expense', parentId: 'cat-dining', seedKey: 'expense.dining.dinner' },
+      { id: 'cat-latenight', name: '夜宵', kind: 'expense', parentId: 'cat-dining', seedKey: 'expense.dining.lateNight' },
+    ]
+    const baseCtx = { today: '2026-12-17', categories: mealCategories, accounts: SAMPLE_ACCOUNTS }
+
+    // 1. 晚上 18:35 截支付成功页（无支付时间，甚至 12 小时制状态栏 6:35 被误填进 occurredTime），模型错判为午餐 → 校正为晚餐
+    const paySuccessEvening = resolveOcrBill(
+      parseOcrModelJson(JSON.stringify({
+        isBill: true, kind: 'expense', amount: 26, occurredOn: null, occurredTime: '06:35',
+        merchant: '沙县小吃', item: null, categoryPath: '餐饮 > 午餐',
+      })),
+      { ...baseCtx, ocrText: '6:35\n支付成功\n沙县小吃\n¥26.00', currentTime: '18:35' },
+    )
+    expect(paySuccessEvening.categoryId).toBe('cat-dinner')
+    expect(paySuccessEvening.categoryName).toBe('餐饮 › 晚餐')
+
+    // 2. 早/午/夜宵时段及无夜宵子类时的降级、过渡时段保持原分类
+    const morning = resolveOcrBill(
+      parseOcrModelJson(JSON.stringify({
+        isBill: true, kind: 'expense', amount: 8, occurredOn: null,
+        merchant: '早安包子铺', categoryPath: '餐饮 > 午餐',
+      })),
+      { ...baseCtx, ocrText: '支付成功\n早安包子铺\n¥8.00', currentTime: '08:10' },
+    )
+    expect(morning.categoryId).toBe('cat-breakfast')
+
+    const noon = resolveOcrBill(
+      parseOcrModelJson(JSON.stringify({
+        isBill: true, kind: 'expense', amount: 22, occurredOn: null,
+        merchant: '黄焖鸡米饭', categoryPath: '餐饮 > 晚餐',
+      })),
+      { ...baseCtx, ocrText: '支付成功\n黄焖鸡米饭\n¥22.00', currentTime: '12:20' },
+    )
+    expect(noon.categoryId).toBe('cat-lunch')
+
+    const lateNight = resolveOcrBill(
+      parseOcrModelJson(JSON.stringify({
+        isBill: true, kind: 'expense', amount: 35, occurredOn: null,
+        merchant: '阿强烧烤', categoryPath: '餐饮 > 午餐',
+      })),
+      { ...baseCtx, ocrText: '支付成功\n阿强烧烤\n¥35.00', currentTime: '22:30' },
+    )
+    expect(lateNight.categoryId).toBe('cat-latenight')
+
+    const lateNightFallbackDinner = resolveOcrBill(
+      parseOcrModelJson(JSON.stringify({
+        isBill: true, kind: 'expense', amount: 35, occurredOn: null,
+        merchant: '阿强烧烤', categoryPath: '餐饮 > 午餐',
+      })),
+      {
+        ...baseCtx,
+        categories: mealCategories.filter((c) => c.id !== 'cat-latenight'),
+        ocrText: '支付成功\n阿强烧烤\n¥35.00',
+        currentTime: '22:30',
+      },
+    )
+    expect(lateNightFallbackDinner.categoryId).toBe('cat-dinner')
+
+    const transition = resolveOcrBill(
+      parseOcrModelJson(JSON.stringify({
+        isBill: true, kind: 'expense', amount: 18, occurredOn: null,
+        merchant: '某茶餐厅', categoryPath: '餐饮 > 午餐',
+      })),
+      { ...baseCtx, ocrText: '支付成功\n某茶餐厅\n¥18.00', currentTime: '16:00' },
+    )
+    expect(transition.categoryId).toBe('cat-lunch')
+
+    // 3. 账单详情页带明确历史交易时间（昨晚 18:20），次日中午 12:15 截图时必须以正文 18:20 为准
+    const detailFromLastNight = resolveOcrBill(
+      parseOcrModelJson(JSON.stringify({
+        isBill: true, kind: 'expense', amount: 32, occurredOn: '2026-12-16', occurredTime: '18:20',
+        merchant: '兰州拉面', categoryPath: '餐饮 > 午餐',
+      })),
+      {
+        ...baseCtx,
+        ocrText: '12:15\n账单详情\n兰州拉面\n-32.00\n支付时间 2026-12-16 18:20:05',
+        currentTime: '12:15',
+      },
+    )
+    expect(detailFromLastNight.categoryId).toBe('cat-dinner')
+
+    // 4. 历史日期且无时刻的账单不被今天的 currentTime 覆盖
+    const pastNoTime = resolveOcrBill(
+      parseOcrModelJson(JSON.stringify({
+        isBill: true, kind: 'expense', amount: 18, occurredOn: '2026-12-16', occurredTime: null,
+        merchant: '兰州拉面', categoryPath: '餐饮 > 午餐',
+      })),
+      { ...baseCtx, ocrText: '账单详情\n兰州拉面\n-18.00\n2026-12-16', currentTime: '19:00' },
+    )
+    expect(pastNoTime.categoryId).toBe('cat-lunch')
+
+    // 5. 商品明确写明餐点或属于非餐点子类（零食）时不强改
+    const explicitItem = resolveOcrBill(
+      parseOcrModelJson(JSON.stringify({
+        isBill: true, kind: 'expense', amount: 15, occurredOn: null,
+        merchant: '麦当劳', item: '早餐套餐', categoryPath: '餐饮 > 早餐',
+      })),
+      { ...baseCtx, ocrText: '支付成功\n麦当劳\n早餐套餐\n¥15.00', currentTime: '18:40' },
+    )
+    expect(explicitItem.categoryId).toBe('cat-breakfast')
+
+    const nonMealDining = resolveOcrBill(
+      parseOcrModelJson(JSON.stringify({
+        isBill: true, kind: 'expense', amount: 12, occurredOn: null,
+        merchant: '良品铺子', item: '薯片', categoryPath: '餐饮 > 零食',
+      })),
+      { ...baseCtx, ocrText: '支付成功\n良品铺子\n¥12.00', currentTime: '18:40' },
+    )
+    expect(nonMealDining.categoryId).toBe('cat-snacks')
   })
 
   test('少样本覆盖分栏账单、电商多价格和带优惠与广告的单车订单', () => {
@@ -815,7 +950,10 @@ describe('POST /api/transactions/ocr 接口行为', () => {
     })
     expect(plain.status).toBe(201)
     expect(mockExtractBill).toHaveBeenLastCalledWith(
-      expect.objectContaining({ ocrText: '花小猪平台商户\n-15.19\n江南出行' }),
+      expect.objectContaining({
+        ocrText: '花小猪平台商户\n-15.19\n江南出行',
+        currentTime: expect.stringMatching(/^\d{2}:\d{2}$/),
+      }),
       expect.objectContaining({ channel: SAMPLE_CHANNEL }),
     )
   })

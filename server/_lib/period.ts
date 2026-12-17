@@ -45,14 +45,29 @@ export function monthStart(month: string): string {
 }
 
 /** 按应用时区计算读接口的默认日期。 */
-export function todayInAppTimeZone(timeZone: string): string {
+export function todayInAppTimeZone(timeZone: string, now: Date = new Date()): string {
   // en-CA 的短日期格式恰好就是 YYYY-MM-DD
-  return new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date())
+  return new Intl.DateTimeFormat('en-CA', { timeZone }).format(now)
 }
 
 /** 使用统一的应用时区，默认 Asia/Shanghai。 */
-export function todayInAppZone(): string {
-  return todayInAppTimeZone(process.env.APP_TIME_ZONE ?? 'Asia/Shanghai')
+export function todayInAppZone(now: Date = new Date()): string {
+  return todayInAppTimeZone(process.env.APP_TIME_ZONE ?? 'Asia/Shanghai', now)
+}
+
+/** 按应用时区计算 24 小时制当前时刻（HH:mm），供 OCR 餐点时段参考。 */
+export function nowTimeInAppTimeZone(timeZone: string, now: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(now)
+}
+
+/** 使用统一的应用时区获取当前 24 小时制时刻（HH:mm）。 */
+export function nowTimeInAppZone(now: Date = new Date()): string {
+  return nowTimeInAppTimeZone(process.env.APP_TIME_ZONE ?? 'Asia/Shanghai', now)
 }
 
 /** 开始日期提前时，生成进度重置为新开始日期的前一天。 */
