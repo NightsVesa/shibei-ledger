@@ -17,7 +17,7 @@ import { compressBackgroundImage } from '@/lib/image-compress'
 import { online } from '@/lib/offline'
 import { useAppearanceStore } from '@/stores/appearance'
 import { useLedgerStore } from '@/stores/ledger'
-import type { FontPreset, ThemePreset } from '@shared/domain'
+import type { FontPreset, ThemeId } from '@shared/domain'
 
 const ledger = useLedgerStore()
 const appearance = useAppearanceStore()
@@ -56,7 +56,7 @@ async function selectFont(font: FontPreset): Promise<void> {
   }
 }
 
-async function selectTheme(theme: ThemePreset): Promise<void> {
+async function selectTheme(theme: ThemeId): Promise<void> {
   if (controlsDisabled.value || appearance.theme === theme) return
   try {
     await appearance.setTheme(theme)

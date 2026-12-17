@@ -1,7 +1,7 @@
 /*
- * 个性化字体与台面背景主题。
- * 完整保留原味暖白小票纸面（--paper）、纯黑墨色（--ink）、锯齿撕边与纯黑底栏，
- * 仅切换台面背景色、纹样明暗、自定义背景图与台面顶栏文字明暗。
+ * 个性化字体与声明式台面主题规则。
+ * 完整保留原味暖白小票纸面（--paper）、纯黑墨色（--ink）、锯齿撕边与纯黑底栏；
+ * 台面主色、渐变与远程背景图由运行期通过 CSS 自定义属性安全注入。
  */
 
 /* ======== 字体预设 ======== */
@@ -40,60 +40,22 @@ html[data-font='mono'] {
     'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans SC', 'Microsoft YaHei', monospace;
 }
 
-/* ======== 台面背景主题 ======== */
+/* ======== 动态台面主题（颜色由 appearance.ts 写入 --counter / --counter-ink） ======== */
 
-html[data-theme='charcoal'] {
-  --counter: #242426;
-  --counter-ink: #f4f2ec;
-  --counter-ink-soft: #c4c0b8;
+html[data-theme] .counter-ink {
+  color: var(--counter-ink);
 }
 
-html[data-theme='linen'] {
-  --counter: #ddd2c3;
-  --counter-ink: #1c1712;
-  --counter-ink-soft: #52473b;
+html[data-theme] .counter-ink-soft {
+  color: var(--counter-ink-soft);
 }
 
-html[data-theme='sage'] {
-  --counter: #cfd9ce;
-  --counter-ink: #121c14;
-  --counter-ink-soft: #435446;
-}
-
-html[data-theme='slate'] {
-  --counter: #cdd8e3;
-  --counter-ink: #101a24;
-  --counter-ink-soft: #405163;
-}
-
-html[data-theme='blush'] {
-  --counter: #e4d3d8;
-  --counter-ink: #211318;
-  --counter-ink-soft: #59424a;
-}
-
-html[data-theme='snow'] {
-  --counter: #c6d4e2;
-  --counter-ink: #0f1924;
-  --counter-ink-soft: #3d4f63;
-}
-
-html[data-theme='spring'] {
-  --counter: #8f2521;
-  --counter-ink: #fcf6ec;
-  --counter-ink-soft: #ebd4cd;
-}
-
-html[data-theme='sakura'] {
-  --counter: #e8d2da;
-  --counter-ink: #211218;
-  --counter-ink-soft: #5c414c;
-}
-
-html[data-theme='starry'] {
-  --counter: #151c2c;
-  --counter-ink: #eef2fa;
-  --counter-ink-soft: #b6c2da;
+/* 主题渐变背景层 */
+html[data-has-gradient='true'] body::before {
+  background-image: var(--counter-gradient);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
 }
 
 /* 深色台面：反转拾贝暗纹并柔化透明度，保持克制质感。 */
@@ -106,6 +68,11 @@ html[data-backdrop-dark='true'][data-updating] body::after {
   opacity: 0.36;
 }
 
+/* 主题自定义暗纹透明度覆盖 */
+html[data-pattern-opacity='true'] body::after {
+  opacity: var(--counter-pattern-opacity);
+}
+
 /* 深色台面与自定义背景图下，直接浮在台面上的顶栏与辅助文字切为高对比度浅色。 */
 html[data-backdrop-dark='true'] .counter-ink {
   color: var(--counter-ink, #f7f5f0);
@@ -115,7 +82,38 @@ html[data-backdrop-dark='true'] .counter-ink-soft {
   color: var(--counter-ink-soft, rgb(247 245 240 / 0.84));
 }
 
-/* ======== 自定义背景图片 ======== */
+/* ======== 官方主题托管背景图 / 纹理 ======== */
+
+html[data-has-theme-bg='true'] body::before {
+  background-image:
+    linear-gradient(
+      rgb(10 10 10 / var(--theme-bg-scrim, 0.22)),
+      rgb(10 10 10 / var(--theme-bg-scrim, 0.22))
+    ),
+    var(--theme-bg-image);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+html[data-has-theme-bg='true'][data-theme-bg-mode='tile'] body::before {
+  background-size:
+    auto,
+    var(--theme-bg-size, 96px 96px);
+  background-position: 0 0, 0 0;
+  background-repeat: no-repeat, repeat;
+}
+
+html[data-hide-pattern='true'] body::after {
+  opacity: 0;
+}
+
+html[data-has-theme-bg='true'][data-backdrop-dark='true'] .counter-ink,
+html[data-has-theme-bg='true'][data-backdrop-dark='true'] .counter-ink-soft {
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.34);
+}
+
+/* ======== 用户自定义背景图片（最高优先级，永远高于主题背景） ======== */
 
 html[data-has-bg-image='true'] {
   --counter-ink: #f7f5f0;

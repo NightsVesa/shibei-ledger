@@ -14,7 +14,7 @@ import {
 import { localDb } from '@/lib/offline-db'
 import { queries } from '@/lib/queries'
 import { useLedgerStore } from '@/stores/ledger'
-import type { FontPreset, ThemePreset } from '@shared/domain'
+import type { FontPreset, ThemeId } from '@shared/domain'
 
 interface CachedBackground {
   dataUrl: string
@@ -58,7 +58,7 @@ export const useAppearanceStore = defineStore('appearance', () => {
   const ledger = useLedgerStore()
   const cached = readAppearanceCache()
 
-  const theme = ref<ThemePreset>(cached?.theme ?? DEFAULT_THEME)
+  const theme = ref<ThemeId>(cached?.theme ?? DEFAULT_THEME)
   const font = ref<FontPreset>(cached?.font ?? DEFAULT_FONT)
   const backgroundImage = ref<string | null>(null)
   const saving = ref(false)
@@ -160,7 +160,7 @@ export const useAppearanceStore = defineStore('appearance', () => {
     { immediate: true },
   )
 
-  async function setTheme(nextTheme: ThemePreset): Promise<void> {
+  async function setTheme(nextTheme: ThemeId): Promise<void> {
     const member = activeMember.value
     if (!member) return
     const previous = theme.value
