@@ -155,5 +155,6 @@ describe('Cloudflare Workers 适配入口', () => {
     expect(headers).toContain('/sw.js')
     expect(headers).toContain('Cache-Control: no-cache')
     expect(headers).toContain('X-Frame-Options: DENY')
+    expect(headers).toContain("img-src 'self' data: blob: https:")
   })
 })

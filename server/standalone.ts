@@ -44,7 +44,7 @@ const ASSET_EXTENSIONS = new Set([
 const LONG_CACHE_EXTENSIONS = new Set(['.woff', '.woff2', '.png', '.svg', '.webmanifest', '.ico', '.webp'])
 
 const CSP_POLICY =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
 
 class BodyTooLargeError extends Error {
   constructor() {
