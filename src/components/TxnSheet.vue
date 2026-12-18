@@ -35,7 +35,7 @@ import { useTxnSheet } from '@/composables/useTxnSheet'
 import { useLedgerStore } from '@/stores/ledger'
 import type { TransactionKind } from '@shared/domain'
 
-const { open, editing } = useTxnSheet()
+const { open, editing, draft } = useTxnSheet()
 const ledger = useLedgerStore()
 
 const kind = ref<TransactionKind>('expense')
@@ -110,6 +110,7 @@ function rememberAccountId(id: string): void {
 watch(open, (isOpen, _, onCleanup) => {
   // 子面板是平级节点，关闭主面板时须同步关闭，避免残留。
   if (!isOpen) {
+    draft.value = null
     categoryPickerOpen.value = false
     accountPickerOpen.value = false
     transferPickerOpen.value = false
@@ -140,16 +141,21 @@ watch(open, (isOpen, _, onCleanup) => {
     return
   }
 
-  kind.value = 'expense'
-  amountInput.value = ''
-  amountPristine.value = false
-  categoryId.value = null
+  const prefill = draft.value
+  kind.value = prefill?.kind ?? 'expense'
+  amountInput.value = prefill?.amountCents ? centsToInputValue(prefill.amountCents) : ''
+  amountPristine.value = Boolean(prefill?.amountCents)
+  categoryId.value = prefill?.categoryId ?? null
   toAccountId.value = null
-  occurredOn.value = toDateKey(new Date())
-  note.value = ''
+  occurredOn.value = prefill?.occurredOn ?? toDateKey(new Date())
+  note.value = prefill?.note ?? ''
+  if (prefill && 'memberId' in prefill) {
+    memberId.value = prefill.memberId ?? null
+    ownerTouched.value = true
+  }
 
   // 先取一次。数据已经加载好时它就是同步可用的，界面不会闪一下「未选择」。
-  accountId.value = readLastAccountId() ?? ledger.activeAccounts[0]?.id ?? null
+  accountId.value = prefill?.accountId ?? readLastAccountId() ?? ledger.activeAccounts[0]?.id ?? null
 
   // 账户加载后仅补齐未选择的默认值，不覆盖用户选择。
   void ledger.ensure().then(() => {

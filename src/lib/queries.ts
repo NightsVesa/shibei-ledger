@@ -2,7 +2,14 @@
 import { api, apiFetch } from '@/lib/api'
 import { localDb } from '@/lib/offline-db'
 import { localQueries, onlineMutation, queueTransaction } from '@/lib/offline'
-import type { AiProtocol, RecurrenceFrequency, TransactionKind } from '@shared/domain'
+import type {
+  AiProtocol,
+  LedgerScope,
+  RecurrenceFrequency,
+  SubscriptionCycle,
+  SubscriptionStatus,
+  TransactionKind,
+} from '@shared/domain'
 import type {
   MemberBackgroundResponse,
   MemberDto, MembersResponse,
@@ -18,6 +25,8 @@ import type {
   RecurringRuleDto,
   RecurringRulesResponse,
   StatsResponse,
+  SubscriptionDto,
+  SubscriptionsResponse,
   SummaryResponse,
   ThemeCatalogResponse,
   TransactionListResponse,
@@ -82,6 +91,24 @@ export interface BudgetInput {
   month: string
   categoryId?: string | null
   amountCents: number
+}
+
+export interface SubscriptionInput {
+  name: string
+  icon?: string
+  memberId?: string | null
+  amountCents: number
+  billingCycle: SubscriptionCycle
+  status?: SubscriptionStatus
+  startedOn: string
+  trialEndsOn?: string | null
+  cancelledOn?: string | null
+  remindDaysBefore?: number | null
+  categoryId?: string | null
+  accountId?: string | null
+  autoRecord?: boolean
+  url?: string | null
+  note?: string
 }
 
 export interface AiChannelInput {
@@ -161,6 +188,34 @@ export const queries = {
     api.patch<{ rule: RecurringRuleDto }>(`/api/recurring/${id}`, clean(input)),
 
   deleteRecurringRule: (id: string) => api.delete<{ ok: true }>(`/api/recurring/${id}`),
+
+  subscriptions: async (owner: LedgerScope = 'all') => {
+    const cacheKey = `offline-subscriptions:${owner}`
+    const url = `/api/subscriptions?owner=${encodeURIComponent(owner)}`
+    if (navigator.onLine) {
+      try {
+        const value = await api.get<SubscriptionsResponse>(url)
+        await localDb.resources.put({ key: cacheKey, value, at: Date.now() }).catch(() => {})
+        return value
+      } catch (error) {
+        const cached = await localDb.resources.get(cacheKey).catch(() => undefined)
+        if (cached?.value) return cached.value as SubscriptionsResponse
+        throw error
+      }
+    }
+    const cached = await localDb.resources.get(cacheKey).catch(() => undefined)
+    if (cached?.value) return cached.value as SubscriptionsResponse
+    return api.get<SubscriptionsResponse>(url)
+  },
+
+  createSubscription: (input: SubscriptionInput) =>
+    onlineMutation(api.post<{ subscription: SubscriptionDto }>('/api/subscriptions', clean(input))),
+
+  updateSubscription: (id: string, input: Partial<SubscriptionInput>) =>
+    onlineMutation(api.patch<{ subscription: SubscriptionDto }>(`/api/subscriptions/${id}`, clean(input))),
+
+  deleteSubscription: (id: string) =>
+    onlineMutation(api.delete<{ ok: true }>(`/api/subscriptions/${id}`)),
 
   /** 把该发生的周期账补出来。幂等，可以放心重复调。 */
   transactions: (params: {

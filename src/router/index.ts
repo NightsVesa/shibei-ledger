@@ -8,6 +8,7 @@ import LedgerView from '@/views/LedgerView.vue'
 import OverviewView from '@/views/OverviewView.vue'
 import SettingsView from '@/views/SettingsView.vue'
 import StatsView from '@/views/StatsView.vue'
+import SubscriptionsView from '@/views/SubscriptionsView.vue'
 import UnlockView from '@/views/UnlockView.vue'
 
 /**
@@ -44,6 +45,11 @@ const routes: RouteRecordRaw[] = [
         path: 'settings',
         name: 'settings',
         component: SettingsView,
+      },
+      {
+        path: 'subscriptions',
+        name: 'subscriptions',
+        component: SubscriptionsView,
       },
     ],
   },

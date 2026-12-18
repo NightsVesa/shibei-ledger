@@ -54,6 +54,7 @@ export const useLedgerStore = defineStore('ledger', () => {
 
   function touch(): void {
     clearResourceCache('budgets:')
+    clearResourceCache('subscriptions:')
     revision.value += 1
   }
 
