@@ -24,6 +24,12 @@ export type CategoryKind = (typeof CATEGORY_KINDS)[number]
 export const RECURRENCE_FREQUENCIES = ['daily', 'weekly', 'monthly', 'yearly'] as const
 export type RecurrenceFrequency = (typeof RECURRENCE_FREQUENCIES)[number]
 
+export const SUBSCRIPTION_CYCLES = ['weekly', 'monthly', 'quarterly', 'semiannual', 'yearly'] as const
+export type SubscriptionCycle = (typeof SUBSCRIPTION_CYCLES)[number]
+
+export const SUBSCRIPTION_STATUSES = ['active', 'trial', 'paused', 'cancelled'] as const
+export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number]
+
 export const AI_PROTOCOLS = ['openai-compatible', 'openai', 'anthropic'] as const
 export type AiProtocol = (typeof AI_PROTOCOLS)[number]
 
@@ -87,4 +93,27 @@ export const THEME_PRESET_LABELS: Record<ThemePreset, string> = {
   spring: '新春红韵',
   sakura: '春日落樱',
   starry: '星夜静谧',
+}
+
+export const SUBSCRIPTION_CYCLE_LABELS: Record<SubscriptionCycle, string> = {
+  weekly: '每周',
+  monthly: '每月',
+  quarterly: '每季',
+  semiannual: '每半年',
+  yearly: '每年',
+}
+
+export const SUBSCRIPTION_CYCLE_SHORT_LABELS: Record<SubscriptionCycle, string> = {
+  weekly: '周付',
+  monthly: '月付',
+  quarterly: '季付',
+  semiannual: '半年付',
+  yearly: '年付',
+}
+
+export const SUBSCRIPTION_STATUS_LABELS: Record<SubscriptionStatus, string> = {
+  active: '生效中',
+  trial: '试用中',
+  paused: '已暂停',
+  cancelled: '已取消',
 }

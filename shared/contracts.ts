@@ -6,6 +6,8 @@ import type {
   CategoryKind,
   FontPreset,
   RecurrenceFrequency,
+  SubscriptionCycle,
+  SubscriptionStatus,
   ThemeId,
   TransactionKind,
 } from './domain.ts'
@@ -302,10 +304,97 @@ export interface RecurringRuleDto {
   nextOccurrence: string | null
   /** 已生成的账目数 */
   generatedCount: number
+  /** 由订阅管理自动维护的规则附带关联订阅信息 */
+  subscriptionId?: string | null
+  subscriptionName?: string | null
 }
 
 export interface RecurringRulesResponse {
   rules: RecurringRuleDto[]
+}
+
+// 订阅管理
+
+export interface SubscriptionDto {
+  id: string
+  name: string
+  icon: string
+  memberId: string | null
+  memberName: string | null
+  amountCents: number
+  billingCycle: SubscriptionCycle
+  status: SubscriptionStatus
+  startedOn: string
+  trialEndsOn: string | null
+  cancelledOn: string | null
+  remindDaysBefore: number | null
+  categoryId: string | null
+  categoryName: string | null
+  parentCategoryName: string | null
+  categoryIcon: string | null
+  accountId: string | null
+  accountName: string | null
+  autoRecord: boolean
+  recurringRuleId: string | null
+  url: string | null
+  note: string
+  /** 折合每月开销（分） */
+  monthlyCents: number
+  /** 折合每年开销（分） */
+  annualCents: number
+  /** 下次扣费日或试用到期日；暂停与取消时为 null */
+  nextBillingOn: string | null
+  /** 距下次扣费/试用到期的天数（0 表示今天；负数仅表示试用已到期） */
+  daysUntilBilling: number | null
+  /** 是否进入提醒窗口（含试用过期） */
+  isUpcoming: boolean
+  /** 试用期已到期但尚未转正或取消 */
+  isOverdueTrial: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SubscriptionCycleBreakdownDto {
+  cycle: SubscriptionCycle
+  count: number
+  monthlyCents: number
+  annualCents: number
+}
+
+export interface SubscriptionOwnerBreakdownDto {
+  ownerKey: 'shared' | string
+  label: string
+  count: number
+  monthlyCents: number
+  annualCents: number
+  share: number
+}
+
+export interface SubscriptionSummaryDto {
+  activeCount: number
+  trialCount: number
+  pausedCount: number
+  cancelledCount: number
+  /** 生效中订阅折合月均总开销（分） */
+  monthlyTotalCents: number
+  /** 生效中订阅年化总开销（分） */
+  annualTotalCents: number
+  /** 试用中订阅转正后预计月均开销（分） */
+  trialMonthlyCents: number
+  /** 命中提醒窗口的订阅数（含已过期试用） */
+  upcomingCount: number
+  /** 未来 7 天内（含今天）预计扣费总额（分） */
+  upcoming7dCents: number
+  /** 未来 30 天内（含今天）预计扣费总额（分） */
+  upcoming30dCents: number
+  cycleBreakdown: SubscriptionCycleBreakdownDto[]
+  ownerBreakdown: SubscriptionOwnerBreakdownDto[]
+}
+
+export interface SubscriptionsResponse {
+  today: string
+  subscriptions: SubscriptionDto[]
+  summary: SubscriptionSummaryDto
 }
 
 /** POST /api/recurring/run 的结果 */
@@ -431,6 +520,7 @@ export type ApiErrorCode =
   | 'parent_not_found'
   | 'budget_not_found'
   | 'recurring_not_found'
+  | 'subscription_not_found'
   | 'ai_channel_not_found'
   | 'export_too_large'
   // 金额与转账形态
@@ -438,9 +528,10 @@ export type ApiErrorCode =
   | 'amount_overflow'
   | 'missing_to_account'
   | 'same_account'
-  // 周期规则
+  // 周期规则与订阅
   | 'invalid_schedule'
   | 'invalid_frequency'
+  | 'invalid_subscription'
   // OCR 自动记账
   | 'ocr_parse_failed'
   | 'ai_service_error'
