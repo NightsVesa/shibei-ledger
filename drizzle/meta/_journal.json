@@ -43,6 +43,13 @@
       "when": 1797489600000,
       "tag": "0005_flexible_member_theme",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797600000000,
+      "tag": "0006_subscriptions",
+      "breakpoints": true
     }
   ]
 }

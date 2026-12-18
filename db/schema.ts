@@ -26,6 +26,8 @@ import {
   CATEGORY_KINDS,
   FONT_PRESETS,
   RECURRENCE_FREQUENCIES,
+  SUBSCRIPTION_CYCLES,
+  SUBSCRIPTION_STATUSES,
   THEME_PRESETS,
   TRANSACTION_KINDS,
   type AccountKind,
@@ -34,6 +36,8 @@ import {
   type CategoryKind,
   type FontPreset,
   type RecurrenceFrequency,
+  type SubscriptionCycle,
+  type SubscriptionStatus,
   type ThemeId,
   type ThemePreset,
   type TransactionKind,
@@ -46,6 +50,8 @@ export {
   CATEGORY_KINDS,
   FONT_PRESETS,
   RECURRENCE_FREQUENCIES,
+  SUBSCRIPTION_CYCLES,
+  SUBSCRIPTION_STATUSES,
   THEME_PRESETS,
   TRANSACTION_KINDS,
 }
@@ -56,6 +62,8 @@ export type {
   CategoryKind,
   FontPreset,
   RecurrenceFrequency,
+  SubscriptionCycle,
+  SubscriptionStatus,
   ThemeId,
   ThemePreset,
   TransactionKind,
@@ -381,6 +389,65 @@ export const aiChannels = pgTable(
   ],
 )
 
+//
+// 订阅付费管理
+//
+
+export const subscriptions = pgTable(
+  'subscriptions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    /** lucide 图标名 */
+    icon: text('icon').notNull().default('Repeat'),
+    /** null 表示「共同」订阅，与流水、周期规则保持一致 */
+    memberId: uuid('member_id').references(() => members.id, { onDelete: 'restrict' }),
+    amountCents: bigint('amount_cents', { mode: 'number' }).notNull(),
+    billingCycle: text('billing_cycle').notNull().$type<SubscriptionCycle>(),
+    status: text('status').notNull().default('active').$type<SubscriptionStatus>(),
+    /** 首次/基准扣费日，同时决定月付几号或周付星期几 */
+    startedOn: date('started_on').notNull(),
+    /** 试用期到期日（仅 status = 'trial' 时必填） */
+    trialEndsOn: date('trial_ends_on'),
+    /** 取消订阅日期（可选记录） */
+    cancelledOn: date('cancelled_on'),
+    /** 提前几天在应用内高亮提醒；null 表示关闭提醒 */
+    remindDaysBefore: smallint('remind_days_before').default(3),
+    categoryId: uuid('category_id').references(() => categories.id, { onDelete: 'set null' }),
+    accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'set null' }),
+    /** 是否联动周期记账自动生成流水 */
+    autoRecord: boolean('auto_record').notNull().default(false),
+    /** 独占关联的周期记账规则；规则被删时仅清空关联，不影响历史流水 */
+    recurringRuleId: uuid('recurring_rule_id').references(() => recurringRules.id, {
+      onDelete: 'set null',
+    }),
+    /** 可选的管理或退订链接，仅允许 http(s) */
+    url: text('url'),
+    note: text('note').notNull().default(''),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check('subscriptions_name_not_blank', sql`btrim(${t.name}) <> ''`),
+    check('subscriptions_amount_positive', sql`${t.amountCents} > 0`),
+    check('subscriptions_cycle_valid', sql`${t.billingCycle} in (${inList(SUBSCRIPTION_CYCLES)})`),
+    check('subscriptions_status_valid', sql`${t.status} in (${inList(SUBSCRIPTION_STATUSES)})`),
+    check(
+      'subscriptions_trial_ends_required',
+      sql`${t.status} <> 'trial' or ${t.trialEndsOn} is not null`,
+    ),
+    check(
+      'subscriptions_remind_days_range',
+      sql`${t.remindDaysBefore} is null or ${t.remindDaysBefore} between 0 and 30`,
+    ),
+    index('subscriptions_status_idx').on(t.status, t.createdAt),
+    index('subscriptions_member_idx').on(t.memberId, t.status),
+    uniqueIndex('subscriptions_recurring_rule_unique')
+      .on(t.recurringRuleId)
+      .where(sql`${t.recurringRuleId} is not null`),
+  ],
+)
+
 // 
 // 推导类型
 // 
@@ -399,6 +466,8 @@ export type RecurringRule = typeof recurringRules.$inferSelect
 export type NewRecurringRule = typeof recurringRules.$inferInsert
 export type AiChannel = typeof aiChannels.$inferSelect
 export type NewAiChannel = typeof aiChannels.$inferInsert
+export type Subscription = typeof subscriptions.$inferSelect
+export type NewSubscription = typeof subscriptions.$inferInsert
 
 /** 供 drizzle() 使用，启用 db.query.* 的类型推导 */
 export const schema = {
@@ -409,4 +478,5 @@ export const schema = {
   budgets,
   recurringRules,
   aiChannels,
+  subscriptions,
 }
