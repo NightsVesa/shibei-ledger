@@ -6,6 +6,7 @@ import ReceiptFoot from '@/components/receipt/ReceiptFoot.vue'
 import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
 import ReceiptLine from '@/components/receipt/ReceiptLine.vue'
 import BudgetReceipt from '@/components/BudgetReceipt.vue'
+import SubscriptionReceipt from '@/components/SubscriptionReceipt.vue'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
 import ReceiptRule from '@/components/receipt/ReceiptRule.vue'
 import ReceiptTotal from '@/components/receipt/ReceiptTotal.vue'
@@ -222,6 +223,7 @@ onMounted(() => {
         </div>
 
         <BudgetReceipt v-if="all" :month="month" />
+        <SubscriptionReceipt />
 
         <div
           v-if="netWorth !== 0"

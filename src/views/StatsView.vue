@@ -16,6 +16,7 @@ import CategoryStats from '@/components/stats/CategoryStats.vue'
 import ConsumerIndex from '@/components/stats/ConsumerIndex.vue'
 import DailyStats from '@/components/stats/DailyStats.vue'
 import StatsOverview from '@/components/stats/StatsOverview.vue'
+import SubscriptionStats from '@/components/stats/SubscriptionStats.vue'
 import TrendStats from '@/components/stats/TrendStats.vue'
 import { Button } from '@/components/ui/button'
 import SegmentedControl from '@/components/SegmentedControl.vue'
@@ -85,6 +86,7 @@ watch(() => ledger.revision, () => void page.load())
         <CategoryStats :stats="stats" :side="side" />
         <DailyStats :stats="stats" :side="side" />
         <TrendStats v-model:months="trendMonths" :stats="stats" :side="side" :ready="trendReady" />
+        <SubscriptionStats v-if="side === 'expense'" :stats="stats" />
         <ConsumerIndex :key="ledger.currentScope" v-if="side === 'expense'" :stats="stats" />
         <ReceiptPaper>
           <details class="mb-4 text-[0.75rem] text-ink-soft">

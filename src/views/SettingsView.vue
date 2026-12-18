@@ -23,6 +23,7 @@ import AiChannelSection from '@/components/settings/AiChannelSection.vue'
 import BudgetSection from '@/components/settings/BudgetSection.vue'
 import ExportSection from '@/components/settings/ExportSection.vue'
 import RecurringSection from '@/components/settings/RecurringSection.vue'
+import SubscriptionSection from '@/components/settings/SubscriptionSection.vue'
 
 interface HealthResponse {
   ready: boolean
@@ -335,6 +336,11 @@ async function logout(): Promise<void> {
       <!-- 预算 -->
       <ReceiptPaper flush>
         <BudgetSection />
+      </ReceiptPaper>
+
+      <!-- 订阅管理 -->
+      <ReceiptPaper flush>
+        <SubscriptionSection />
       </ReceiptPaper>
 
       <!-- 周期记账 -->

@@ -11,6 +11,25 @@ export interface SubscriptionsSnapshot {
   result: SubscriptionsResponse
 }
 
+const EMPTY_SUBSCRIPTIONS: SubscriptionsResponse = {
+  today: '',
+  subscriptions: [],
+  summary: {
+    activeCount: 0,
+    trialCount: 0,
+    pausedCount: 0,
+    cancelledCount: 0,
+    monthlyTotalCents: 0,
+    annualTotalCents: 0,
+    trialMonthlyCents: 0,
+    upcomingCount: 0,
+    upcoming7dCents: 0,
+    upcoming30dCents: 0,
+    cycleBreakdown: [],
+    ownerBreakdown: [],
+  },
+}
+
 export function useSubscriptions(source?: MaybeRefOrGetter<LedgerScope>) {
   const ledger = useLedgerStore()
   const scope = computed<LedgerScope>(() => (source ? toValue(source) : ledger.currentScope))
@@ -18,6 +37,9 @@ export function useSubscriptions(source?: MaybeRefOrGetter<LedgerScope>) {
 
   const page = useResource<SubscriptionsSnapshot>(async () => {
     const requested = scope.value
+    if (typeof queries.subscriptions !== 'function') {
+      return { scope: requested, result: EMPTY_SUBSCRIPTIONS }
+    }
     return { scope: requested, result: await queries.subscriptions(requested) }
   }, cacheKey)
 
