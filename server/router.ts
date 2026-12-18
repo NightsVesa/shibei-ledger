@@ -22,6 +22,8 @@ import recurring from './recurring/index.ts'
 import recurringRule from './recurring/[id].ts'
 import runRecurring from './recurring/run.ts'
 import stats from './stats.ts'
+import subscription from './subscriptions/[id].ts'
+import subscriptions from './subscriptions/index.ts'
 import summary from './summary.ts'
 import themeCatalog from './themes/catalog.ts'
 import transactions from './transactions/index.ts'
@@ -46,6 +48,7 @@ const exactRoutes = new Map<string, Handler>([
   ['recurring', recurring],
   ['recurring/run', runRecurring],
   ['stats', stats],
+  ['subscriptions', subscriptions],
   ['summary', summary],
   ['themes/catalog', themeCatalog],
   ['transactions', transactions],
@@ -59,6 +62,7 @@ const resourceRoutes = new Map<string, Handler>([
   ['budgets', budget],
   ['categories', category],
   ['recurring', recurringRule],
+  ['subscriptions', subscription],
   ['transactions', transaction],
 ])
 

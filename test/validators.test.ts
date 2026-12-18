@@ -29,6 +29,8 @@ import {
   accountUpdateSchema,
   categoryCreateSchema,
   categoryUpdateSchema,
+  subscriptionCreateSchema,
+  subscriptionUpdateSchema,
   transactionCreateSchema,
   transactionUpdateSchema,
 } from '../server/_lib/validators.ts'
@@ -37,6 +39,7 @@ const UPDATE_SCHEMAS = {
   memberUpdateSchema,
   accountUpdateSchema,
   categoryUpdateSchema,
+  subscriptionUpdateSchema,
   transactionUpdateSchema,
 } as const
 
@@ -99,4 +102,57 @@ test('成员、视角和账户归属校验', () => {
   const txn = { kind: 'income', amountCents: 10, occurredOn: '2026-01-01' }
   for (const memberId of [id, null]) assert.equal(transactionCreateSchema.parse({ ...txn, memberId }).memberId, memberId)
   assert.equal(transactionUpdateSchema.safeParse({ memberId: 'shared' }).success, false)
+})
+
+test('订阅创建与更新校验：试用期日期、提醒天数、安全 URL 协议', () => {
+  const created = subscriptionCreateSchema.parse({
+    name: '  iCloud+  ',
+    amountCents: 2100,
+    billingCycle: 'monthly',
+    startedOn: '2026-12-01',
+    url: '  ',
+  })
+  assert.equal(created.name, 'iCloud+')
+  assert.equal(created.status, 'active')
+  assert.equal(created.remindDaysBefore, 3)
+  assert.equal(created.autoRecord, false)
+  assert.equal(created.url, null)
+
+  // 试用态必须提供 trialEndsOn
+  assert.equal(
+    subscriptionCreateSchema.safeParse({
+      name: 'ChatGPT Plus',
+      amountCents: 14000,
+      billingCycle: 'monthly',
+      status: 'trial',
+      startedOn: '2026-12-01',
+    }).success,
+    false,
+  )
+
+  // 拦截危险协议 URL 与超范围提醒天数
+  assert.equal(
+    subscriptionCreateSchema.safeParse({
+      name: 'Test',
+      amountCents: 100,
+      billingCycle: 'monthly',
+      startedOn: '2026-12-01',
+      url: 'javascript:alert(1)',
+    }).success,
+    false,
+  )
+  assert.equal(
+    subscriptionCreateSchema.safeParse({
+      name: 'Test',
+      amountCents: 100,
+      billingCycle: 'monthly',
+      startedOn: '2026-12-01',
+      remindDaysBefore: 31,
+    }).success,
+    false,
+  )
+  assert.equal(
+    subscriptionUpdateSchema.parse({ url: 'https://appleid.apple.com' }).url,
+    'https://appleid.apple.com',
+  )
 })

@@ -7,6 +7,8 @@ import {
   CATEGORY_KINDS,
   FONT_PRESETS,
   RECURRENCE_FREQUENCIES,
+  SUBSCRIPTION_CYCLES,
+  SUBSCRIPTION_STATUSES,
   TRANSACTION_KINDS,
 } from '../../shared/domain.ts'
 import { THEME_ID_REGEX } from '../../shared/themes.ts'
@@ -334,6 +336,87 @@ export const recurringUpdateSchema = z
     }
   })
 
+//
+// 订阅付费管理
+//
+
+const subscriptionName = name(60, '订阅名称')
+const subscriptionIcon = name(40, '图标名')
+const subscriptionCycle = z.enum(SUBSCRIPTION_CYCLES)
+const subscriptionStatus = z.enum(SUBSCRIPTION_STATUSES)
+const subscriptionRemindDays = z.number().int('提醒天数必须是整数').min(0, '提醒天数不能为负').max(30, '提前提醒最多 30 天')
+
+const subscriptionUrl = z
+  .union([z.string(), z.null()])
+  .transform((value) => {
+    if (value === null) return null
+    const trimmed = value.trim()
+    return trimmed === '' ? null : trimmed
+  })
+  .refine((value) => value === null || value.length <= 500, '管理链接过长')
+  .refine((value) => {
+    if (value === null) return true
+    try {
+      const parsed = new URL(value)
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+    } catch {
+      return false
+    }
+  }, '管理链接必须是合法的 http(s) 地址')
+
+export const subscriptionQuerySchema = z.object({
+  owner: ownerScopeSchema.optional(),
+})
+
+export const subscriptionCreateSchema = z
+  .object({
+    name: subscriptionName,
+    icon: subscriptionIcon.default('Repeat'),
+    memberId: uuid.nullish(),
+    amountCents,
+    billingCycle: subscriptionCycle,
+    status: subscriptionStatus.default('active'),
+    startedOn: dateKey,
+    trialEndsOn: dateKey.nullish(),
+    cancelledOn: dateKey.nullish(),
+    remindDaysBefore: subscriptionRemindDays.nullish().default(3),
+    categoryId: uuid.nullish(),
+    accountId: uuid.nullish(),
+    autoRecord: z.boolean().default(false),
+    url: subscriptionUrl.optional(),
+    note: noteField.default(''),
+  })
+  .superRefine((v, ctx) => {
+    if (v.status === 'trial' && !v.trialEndsOn) {
+      ctx.addIssue({ code: 'custom', message: '试用中的订阅必须填写试用到期日', path: ['trialEndsOn'] })
+    }
+  })
+
+/** 更新 schema 不带任何默认值，未传入字段不改动。 */
+export const subscriptionUpdateSchema = z
+  .object({
+    name: subscriptionName.optional(),
+    icon: subscriptionIcon.optional(),
+    memberId: uuid.nullish(),
+    amountCents: amountCents.optional(),
+    billingCycle: subscriptionCycle.optional(),
+    status: subscriptionStatus.optional(),
+    startedOn: dateKey.optional(),
+    trialEndsOn: dateKey.nullish(),
+    cancelledOn: dateKey.nullish(),
+    remindDaysBefore: subscriptionRemindDays.nullish(),
+    categoryId: uuid.nullish(),
+    accountId: uuid.nullish(),
+    autoRecord: z.boolean().optional(),
+    url: subscriptionUrl.optional(),
+    note: noteField.optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.status === 'trial' && v.trialEndsOn === null) {
+      ctx.addIssue({ code: 'custom', message: '试用中的订阅必须填写试用到期日', path: ['trialEndsOn'] })
+    }
+  })
+
 // 
 // AI 渠道
 // 
@@ -424,6 +507,9 @@ export type BudgetUpsertInput = z.infer<typeof budgetUpsertSchema>
 export type BudgetQueryInput = z.infer<typeof budgetQuerySchema>
 export type RecurringCreateInput = z.infer<typeof recurringCreateSchema>
 export type RecurringUpdateInput = z.infer<typeof recurringUpdateSchema>
+export type SubscriptionQueryInput = z.infer<typeof subscriptionQuerySchema>
+export type SubscriptionCreateInput = z.infer<typeof subscriptionCreateSchema>
+export type SubscriptionUpdateInput = z.infer<typeof subscriptionUpdateSchema>
 export type ExportQueryInput = z.infer<typeof exportQuerySchema>
 export type AiChannelCreateInput = z.infer<typeof aiChannelCreateSchema>
 export type AiChannelUpdateInput = z.infer<typeof aiChannelUpdateSchema>

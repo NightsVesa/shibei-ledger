@@ -42,12 +42,13 @@ export default route({
       )
     }
 
-    const [transactions, accounts, categories, budgets, recurringRules, members] = await Promise.all([
+    const [transactions, accounts, categories, budgets, recurringRules, subscriptions, members] = await Promise.all([
       loadTransactionRows(range),
       sql()`select id, name, kind, owner_kind, member_id, icon, initial_balance_cents, include_in_net_worth, sort_order, archived_at from accounts order by sort_order`,
       sql()`select id, name, kind, default_shared, parent_id, icon, sort_order, is_system, archived_at from categories order by sort_order`,
       sql()`select id, period_month::text, category_id, amount_cents from budgets order by period_month`,
       sql()`select id, member_id, kind, amount_cents, category_id, account_id, to_account_id, note, frequency, interval_count, day_of_month, day_of_week, starts_on::text, ends_on::text, last_generated_on::text, is_active from recurring_rules order by created_at`,
+      sql()`select id, name, icon, member_id, amount_cents, billing_cycle, status, started_on::text, trial_ends_on::text, cancelled_on::text, remind_days_before, category_id, account_id, auto_record, recurring_rule_id, url, note from subscriptions order by created_at`,
       sql()`select id, name, seed_key, sort_order, archived_at from members order by sort_order`,
     ])
 
@@ -78,6 +79,7 @@ export default route({
           categories,
           budgets,
           recurringRules,
+          subscriptions,
           transactions: transactions.map((row) => ({
             id: row.id,
             memberId: row.member_id,

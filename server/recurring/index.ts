@@ -2,7 +2,7 @@
 import type { RecurringRuleDto, RecurringRulesResponse } from '../../shared/contracts.ts'
 import { desc, eq, sql as raw } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
-import { accounts, categories, members, recurringRules, transactions } from '../../db/schema.ts'
+import { accounts, categories, members, recurringRules, subscriptions, transactions } from '../../db/schema.ts'
 import { checkedMemberId } from '../_lib/queries.ts'
 import { db } from '../_lib/db.ts'
 import { todayInAppZone } from '../_lib/period.ts'
@@ -35,6 +35,8 @@ const ruleColumns = {
   categoryIcon: categories.icon,
   accountName: fromAccount.name,
   toAccountName: toAccount.name,
+  subscriptionId: subscriptions.id,
+  subscriptionName: subscriptions.name,
   generatedCount: raw<string>`(select count(*) from ${transactions} where ${transactions.recurringRuleId} = ${recurringRules.id})`,
 }
 
@@ -46,6 +48,7 @@ function baseRulesQuery() {
     .leftJoin(categories, eq(categories.id, recurringRules.categoryId))
     .leftJoin(fromAccount, eq(fromAccount.id, recurringRules.accountId))
     .leftJoin(toAccount, eq(toAccount.id, recurringRules.toAccountId))
+    .leftJoin(subscriptions, eq(subscriptions.recurringRuleId, recurringRules.id))
 }
 
 type RuleRow = Awaited<ReturnType<typeof baseRulesQuery>>[number]
@@ -80,6 +83,8 @@ function toDto(row: RuleRow, today: string): RecurringRuleDto {
     // 下一次日期由服务端统一计算。
     nextOccurrence: nextOccurrenceAfter(shape, today),
     generatedCount: Number(row.generatedCount ?? 0),
+    subscriptionId: row.subscriptionId ?? null,
+    subscriptionName: row.subscriptionName ?? null,
   }
 }
 

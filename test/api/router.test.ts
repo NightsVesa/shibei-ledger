@@ -31,6 +31,8 @@ const protectedRoutes = [
   ['GET', '/api/recurring'], ['POST', '/api/recurring'],
   ['PATCH', `/api/recurring/${ID}`], ['DELETE', `/api/recurring/${ID}`],
   ['POST', '/api/recurring/run'],
+  ['GET', '/api/subscriptions'], ['POST', '/api/subscriptions'],
+  ['PATCH', `/api/subscriptions/${ID}`], ['DELETE', `/api/subscriptions/${ID}`],
   ['GET', '/api/summary'], ['GET', '/api/stats'], ['GET', '/api/export'],
   ['GET', '/api/offline'], ['GET', '/api/themes/catalog'],
 ] as const
