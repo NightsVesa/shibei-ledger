@@ -142,7 +142,6 @@ onMounted(() => {
               label="月均固定开销"
               :amount-cents="page.summary.value.monthlyTotalCents"
               sign="none"
-              variant="reverse"
             />
           </div>
 
