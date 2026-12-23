@@ -17,6 +17,7 @@ interface RawRow {
   id: string
   kind: string
   amount_cents: string | number
+  refunded_cents: string | number
   occurred_on: string
   note: string
   category_name: string | null
@@ -24,6 +25,17 @@ interface RawRow {
   account_name: string | null
   to_account_name: string | null
   recurring_rule_id: string | null
+  created_at: string
+}
+
+interface RawRefundRow {
+  id: string
+  transaction_id: string
+  amount_cents: string | number
+  occurred_on: string
+  account_id: string | null
+  account_name: string | null
+  note: string
   created_at: string
 }
 
@@ -42,8 +54,9 @@ export default route({
       )
     }
 
-    const [transactions, accounts, categories, budgets, recurringRules, subscriptions, members] = await Promise.all([
+    const [transactions, transactionRefunds, accounts, categories, budgets, recurringRules, subscriptions, members] = await Promise.all([
       loadTransactionRows(range),
+      loadRefundRows(range),
       sql()`select id, name, kind, owner_kind, member_id, icon, initial_balance_cents, include_in_net_worth, sort_order, archived_at from accounts order by sort_order`,
       sql()`select id, name, kind, default_shared, parent_id, icon, sort_order, is_system, archived_at from categories order by sort_order`,
       sql()`select id, period_month::text, category_id, amount_cents from budgets order by period_month`,
@@ -51,6 +64,29 @@ export default route({
       sql()`select id, name, icon, member_id, amount_cents, billing_cycle, status, started_on::text, trial_ends_on::text, cancelled_on::text, remind_days_before, category_id, account_id, auto_record, recurring_rule_id, url, note from subscriptions order by created_at`,
       sql()`select id, name, seed_key, sort_order, archived_at from members order by sort_order`,
     ])
+
+    const refundsByTxn = new Map<string, Array<{
+      id: string
+      amountCents: number
+      occurredOn: string
+      accountId: string | null
+      account: string | null
+      note: string
+      createdAt: string
+    }>>()
+    for (const r of transactionRefunds) {
+      const list = refundsByTxn.get(r.transaction_id) ?? []
+      list.push({
+        id: r.id,
+        amountCents: toCents(r.amount_cents),
+        occurredOn: r.occurred_on,
+        accountId: r.account_id,
+        account: r.account_name,
+        note: r.note,
+        createdAt: r.created_at,
+      })
+      refundsByTxn.set(r.transaction_id, list)
+    }
 
     const stamp = new Date().toISOString()
 
@@ -80,21 +116,38 @@ export default route({
           budgets,
           recurringRules,
           subscriptions,
-          transactions: transactions.map((row) => ({
+          transactionRefunds: transactionRefunds.map((row) => ({
             id: row.id,
-            memberId: row.member_id,
-            owner: row.member_name ?? '共同',
-            kind: row.kind,
+            transactionId: row.transaction_id,
             amountCents: toCents(row.amount_cents),
             occurredOn: row.occurred_on,
-            note: row.note,
-            category: row.category_name,
-            parentCategory: row.parent_category_name,
+            accountId: row.account_id,
             account: row.account_name,
-            toAccount: row.to_account_name,
-            recurringRuleId: row.recurring_rule_id,
+            note: row.note,
             createdAt: row.created_at,
           })),
+          transactions: transactions.map((row) => {
+            const amountCents = toCents(row.amount_cents)
+            const refundedCents = row.kind === 'expense' ? Math.min(amountCents, toCents(row.refunded_cents)) : 0
+            return {
+              id: row.id,
+              memberId: row.member_id,
+              owner: row.member_name ?? '共同',
+              kind: row.kind,
+              amountCents,
+              refundedCents,
+              netAmountCents: row.kind === 'expense' ? Math.max(0, amountCents - refundedCents) : amountCents,
+              refunds: refundsByTxn.get(row.id) ?? [],
+              occurredOn: row.occurred_on,
+              note: row.note,
+              category: row.category_name,
+              parentCategory: row.parent_category_name,
+              account: row.account_name,
+              toAccount: row.to_account_name,
+              recurringRuleId: row.recurring_rule_id,
+              createdAt: row.created_at,
+            }
+          }),
         },
         null,
         2,
@@ -127,11 +180,17 @@ async function countOverLimit(range: ExportRange): Promise<number> {
 
 async function loadTransactionRows(range: ExportRange): Promise<RawRow[]> {
   return (await sql()`
+    with refund_totals as (
+      select transaction_id, sum(amount_cents) as refunded_cents
+      from transaction_refunds
+      group by transaction_id
+    )
     select
       t.id,
       t.member_id, m.name as member_name,
       t.kind,
       t.amount_cents,
+      coalesce(rf.refunded_cents, 0) as refunded_cents,
       t.occurred_on::text as occurred_on,
       t.note,
       c.name as category_name,
@@ -141,6 +200,7 @@ async function loadTransactionRows(range: ExportRange): Promise<RawRow[]> {
       t.recurring_rule_id,
       t.created_at::text as created_at
     from transactions t
+    left join refund_totals rf on rf.transaction_id = t.id
     left join members m on m.id = t.member_id
     left join categories c on c.id = t.category_id
     left join categories p on p.id = c.parent_id
@@ -151,6 +211,27 @@ async function loadTransactionRows(range: ExportRange): Promise<RawRow[]> {
       and (${range.owner}::text = 'all' or t.member_id is not distinct from ${['shared', 'all'].includes(range.owner) ? null : range.owner}::uuid)
     order by t.occurred_on desc, t.created_at desc
   `) as unknown as RawRow[]
+}
+
+async function loadRefundRows(range: ExportRange): Promise<RawRefundRow[]> {
+  return (await sql()`
+    select
+      r.id,
+      r.transaction_id,
+      r.amount_cents,
+      r.occurred_on::text as occurred_on,
+      r.account_id,
+      a.name as account_name,
+      r.note,
+      r.created_at::text as created_at
+    from transaction_refunds r
+    inner join transactions t on t.id = r.transaction_id
+    left join accounts a on a.id = r.account_id
+    where (${range.from}::date is null or t.occurred_on >= ${range.from}::date)
+      and (${range.to}::date is null or t.occurred_on <= ${range.to}::date)
+      and (${range.owner}::text = 'all' or t.member_id is not distinct from ${['shared', 'all'].includes(range.owner) ? null : range.owner}::uuid)
+    order by r.occurred_on asc, r.created_at asc
+  `) as unknown as RawRefundRow[]
 }
 
 const KIND_CSV: Record<string, string> = { expense: '支出', income: '收入', transfer: '转账' }
@@ -180,15 +261,21 @@ function sendCsv(
   rows: RawRow[],
   stamp: string,
 ): void {
-  const header = ['日期', '类型', '归属', '金额(元)', '一级分类', '二级分类', '账户', '转入账户', '备注', '来源规则', '记录时间']
+  const header = ['日期', '类型', '归属', '金额(元)', '原金额(元)', '已退金额(元)', '一级分类', '二级分类', '账户', '转入账户', '备注', '来源规则', '记录时间']
 
-  const lines = rows.map((row) =>
-    [
+  const lines = rows.map((row) => {
+    const amountCents = toCents(row.amount_cents)
+    const refundedCents = row.kind === 'expense' ? Math.min(amountCents, toCents(row.refunded_cents)) : 0
+    const netCents = row.kind === 'expense' ? Math.max(0, amountCents - refundedCents) : amountCents
+    const netYuan = row.kind === 'expense' && netCents === 0 ? '0.00' : signedYuan(row.kind, netCents)
+    return [
       row.occurred_on,
       KIND_CSV[row.kind] ?? row.kind,
       cell(row.member_name ?? '共同'),
-      // 金额不加引号：加了 Excel 会把整列当字符串，求和变成 0
-      signedYuan(row.kind, toCents(row.amount_cents)),
+      // 金额不加引号：加了 Excel 会把整列当字符串，求和变成 0；支出按净额输出确保求和准确
+      netYuan,
+      refundedCents > 0 ? signedYuan(row.kind, amountCents) : '',
+      refundedCents > 0 ? (refundedCents / 100).toFixed(2) : '',
       cell(row.parent_category_name ?? row.category_name),
       cell(row.parent_category_name ? row.category_name : null),
       cell(row.account_name),
@@ -196,8 +283,8 @@ function sendCsv(
       cell(row.note),
       cell(row.recurring_rule_id ? '周期记账' : '手工'),
       cell(row.created_at.replace('T', ' ').slice(0, 19)),
-    ].join(','),
-  )
+    ].join(',')
+  })
 
   const body = `\uFEFF${[header.join(','), ...lines].join('\r\n')}\r\n`
   sendFile(res, body, 'text/csv; charset=utf-8', `shibei-ledger-${stamp.slice(0, 10)}.csv`)

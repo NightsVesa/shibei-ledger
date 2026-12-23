@@ -25,24 +25,43 @@ export async function loadGroups(from: string, to: string, owner = 'all'): Promi
     ? q`${to}::date and t.member_id is null`
     : q`${to}::date and t.member_id = ${owner}::uuid`
   const rows = (await q`
+    with refund_totals as (
+      select transaction_id, sum(amount_cents) as refunded_cents
+      from transaction_refunds
+      group by transaction_id
+    ),
+    effective as (
+      select
+        t.occurred_on,
+        t.kind,
+        t.category_id,
+        t.member_id,
+        case
+          when t.kind = 'expense' then greatest(0, t.amount_cents - coalesce(rf.refunded_cents, 0))
+          else t.amount_cents
+        end as effective_cents
+      from transactions t
+      left join refund_totals rf on rf.transaction_id = t.id
+      where t.occurred_on >= ${from} and t.occurred_on <= ${upperBound}
+    )
     select
-      to_char(t.occurred_on, 'YYYY-MM') as month,
-      t.occurred_on::text as date,
-      t.kind,
+      to_char(e.occurred_on, 'YYYY-MM') as month,
+      e.occurred_on::text as date,
+      e.kind,
       coalesce(c.parent_id, c.id) as category_id,
       root.name as category_name,
       root.icon as category_icon,
-      t.member_id, m.name as member_name,
-      sum(t.amount_cents) as amount_cents,
+      e.member_id, m.name as member_name,
+      sum(e.effective_cents) as amount_cents,
       count(*) as txn_count,
-      max(t.amount_cents) as maximum_cents,
-      sum(case when t.kind = 'expense' and t.amount_cents <= 2000 then t.amount_cents else 0 end) as small_cents
-    from transactions t
-    left join members m on m.id = t.member_id
-    left join categories c on c.id = t.category_id
+      max(e.effective_cents) as maximum_cents,
+      sum(case when e.kind = 'expense' and e.effective_cents <= 2000 then e.effective_cents else 0 end) as small_cents
+    from effective e
+    left join members m on m.id = e.member_id
+    left join categories c on c.id = e.category_id
     left join categories root on root.id = coalesce(c.parent_id, c.id)
-    where t.occurred_on >= ${from} and t.occurred_on <= ${upperBound}
-    group by 1, 2, 3, 4, 5, 6, t.member_id, m.name
+    where e.kind <> 'expense' or e.effective_cents > 0
+    group by 1, 2, 3, 4, 5, 6, e.member_id, m.name
     order by 2, 3
   `) as unknown as RawGroup[]
 

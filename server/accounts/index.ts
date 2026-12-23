@@ -6,9 +6,38 @@ import { json, parseBody, route } from '../_lib/route.ts'
 import { accountCreateSchema } from '../_lib/validators.ts'
 import { accounts } from '../../db/schema.ts'
 
-/** 单次查询汇总所有账户余额，转出与转入方向互斥，不重复计数。 */
+/** 单次查询汇总所有账户余额（含退款入账），UNION ALL 避免多表 JOIN 放大。 */
 async function listAccounts(): Promise<AccountDto[]> {
   const rows = (await sql()`
+    with movements as (
+      select
+        account_id,
+        case
+          when kind = 'income'   then  amount_cents
+          when kind = 'expense'  then -amount_cents
+          when kind = 'transfer' then -amount_cents
+          else 0
+        end as delta_cents
+      from transactions
+      where account_id is not null
+      union all
+      select
+        to_account_id as account_id,
+        amount_cents as delta_cents
+      from transactions
+      where kind = 'transfer' and to_account_id is not null
+      union all
+      select
+        account_id,
+        amount_cents as delta_cents
+      from transaction_refunds
+      where account_id is not null
+    ),
+    agg as (
+      select account_id, sum(delta_cents) as delta_cents, count(*) as txn_count
+      from movements
+      group by account_id
+    )
     select
       a.id,
       a.name,
@@ -21,20 +50,11 @@ async function listAccounts(): Promise<AccountDto[]> {
       a.include_in_net_worth,
       a.sort_order,
       a.archived_at,
-      a.initial_balance_cents + coalesce(sum(
-        case
-          when t.kind = 'income'   and t.account_id    = a.id then  t.amount_cents
-          when t.kind = 'expense'  and t.account_id    = a.id then -t.amount_cents
-          when t.kind = 'transfer' and t.to_account_id = a.id then  t.amount_cents
-          when t.kind = 'transfer' and t.account_id    = a.id then -t.amount_cents
-          else 0
-        end
-      ), 0) as balance_cents,
-      count(t.id) as txn_count
+      a.initial_balance_cents + coalesce(agg.delta_cents, 0) as balance_cents,
+      coalesce(agg.txn_count, 0) as txn_count
     from accounts a
     left join members m on m.id = a.member_id
-    left join transactions t on (t.account_id = a.id or t.to_account_id = a.id)
-    group by a.id, m.name
+    left join agg on agg.account_id = a.id
     order by (a.archived_at is not null), a.sort_order, a.created_at
   `) as unknown as RawAccountRow[]
 

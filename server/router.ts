@@ -29,6 +29,8 @@ import themeCatalog from './themes/catalog.ts'
 import transactions from './transactions/index.ts'
 import ocrTransaction from './transactions/ocr.ts'
 import transaction from './transactions/[id].ts'
+import transactionRefunds from './transactions/refunds.ts'
+import transactionRefund from './transactions/refund.ts'
 import { json, type ApiRequest, type ApiResponse, type Handler } from './_lib/http.ts'
 
 const exactRoutes = new Map<string, Handler>([
@@ -90,6 +92,14 @@ export function resolveApiRoute(url: string): ApiRoute | null {
 
   if (segments.length === 3 && segments[0] === 'members' && segments[2] === 'background') {
     return { handler: memberBackground, params: { id: segments[1]! } }
+  }
+
+  if (segments.length === 3 && segments[0] === 'transactions' && segments[2] === 'refunds') {
+    return { handler: transactionRefunds, params: { id: segments[1]! } }
+  }
+
+  if (segments.length === 4 && segments[0] === 'transactions' && segments[2] === 'refunds') {
+    return { handler: transactionRefund, params: { id: segments[1]!, refundId: segments[3]! } }
   }
 
   if (segments.length !== 2) return null

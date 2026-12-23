@@ -1,9 +1,16 @@
 /** 联表读取流水及分类、父分类、账户信息，供列表与写入后回读复用。 */
-import { and, asc, desc, eq, gt, gte, isNull, lte, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
-import { accounts, categories, members, transactions } from '../../db/schema.ts'
+import { accounts, categories, members, transactionRefunds, transactions } from '../../db/schema.ts'
 import { ApiError } from './http.ts'
-import type { MemberDto, AccountDto, CategoryDto, TransactionDto } from '../../shared/contracts.ts'
+import type {
+  AccountDto,
+  CategoryDto,
+  DayRefundDto,
+  MemberDto,
+  TransactionDto,
+  TransactionRefundDto,
+} from '../../shared/contracts.ts'
 import type { AccountKind, AccountOwnerKind, TransactionKind } from '../../shared/domain.ts'
 // Neon 客户端使用别名，避免与 Drizzle SQL 模板重名。
 import { db, sql as neonSql } from './db.ts'
@@ -11,6 +18,7 @@ import { toCents } from './money.ts'
 
 const parentCategory = alias(categories, 'parent_category')
 const toAccount = alias(accounts, 'to_account')
+const refundAccount = alias(accounts, 'refund_account')
 
 /** 查询投影同时定义返回字段与行类型，保持 DTO 映射的类型检查。 */
 const listColumns = {
@@ -72,8 +80,63 @@ function toDto(row: TransactionRow): TransactionDto {
     toAccountId: row.toAccountId,
     toAccountName: row.toAccountName,
     recurringRuleId: row.recurringRuleId,
+    refundedCents: 0,
+    refunds: [],
     createdAt: row.createdAt.toISOString(),
   }
+}
+
+/** 批量回填支出账目的退款明细与累计已退金额，避免多表 JOIN 放大行数。 */
+async function attachRefunds(items: TransactionDto[]): Promise<TransactionDto[]> {
+  const expenseIds = items.filter((item) => item.kind === 'expense').map((item) => item.id)
+  if (expenseIds.length === 0) return items
+
+  const rows = await db()
+    .select({
+      id: transactionRefunds.id,
+      transactionId: transactionRefunds.transactionId,
+      amountCents: transactionRefunds.amountCents,
+      occurredOn: transactionRefunds.occurredOn,
+      accountId: transactionRefunds.accountId,
+      accountName: refundAccount.name,
+      note: transactionRefunds.note,
+      createdAt: transactionRefunds.createdAt,
+    })
+    .from(transactionRefunds)
+    .leftJoin(refundAccount, eq(transactionRefunds.accountId, refundAccount.id))
+    .where(inArray(transactionRefunds.transactionId, expenseIds))
+    .orderBy(
+      asc(transactionRefunds.occurredOn),
+      asc(transactionRefunds.createdAt),
+      asc(transactionRefunds.id),
+    )
+
+  const byTxn = new Map<string, TransactionRefundDto[]>()
+  for (const row of rows) {
+    const list = byTxn.get(row.transactionId) ?? []
+    list.push({
+      id: row.id,
+      transactionId: row.transactionId,
+      amountCents: row.amountCents,
+      occurredOn: row.occurredOn,
+      accountId: row.accountId,
+      accountName: row.accountName,
+      note: row.note,
+      createdAt: row.createdAt.toISOString(),
+    })
+    byTxn.set(row.transactionId, list)
+  }
+
+  return items.map((item) => {
+    if (item.kind !== 'expense') return item
+    const refunds = byTxn.get(item.id) ?? []
+    const sum = refunds.reduce((acc, refund) => acc + refund.amountCents, 0)
+    return {
+      ...item,
+      refundedCents: Math.min(item.amountCents, sum),
+      refunds,
+    }
+  })
 }
 
 export interface TransactionFilter {
@@ -133,22 +196,115 @@ export async function loadTransactions(
 
   const totalCount = rows[0]?.totalCount ?? 0
   const hasMore = rows.length > limit
-  const items = (hasMore ? rows.slice(0, limit) : rows).map(toDto)
+  const items = await attachRefunds((hasMore ? rows.slice(0, limit) : rows).map(toDto))
 
   return { items, totalCount }
+}
+
+/** 查询日期范围内到账的退款流水，供流水页在退款日双展示。 */
+export async function loadDayRefunds(filter: TransactionFilter): Promise<DayRefundDto[]> {
+  const conditions: SQL[] = [
+    gte(transactionRefunds.occurredOn, filter.from),
+    lte(transactionRefunds.occurredOn, filter.to),
+  ]
+
+  if (filter.owner === 'shared') conditions.push(isNull(transactions.memberId))
+  else if (filter.owner && filter.owner !== 'all') conditions.push(eq(transactions.memberId, filter.owner))
+
+  if (filter.categoryId) {
+    const id = filter.categoryId
+    conditions.push(
+      sql`(${transactions.categoryId} = ${id}
+           or ${transactions.categoryId} in (select id from categories where parent_id = ${id}))`,
+    )
+  }
+
+  if (filter.accountId) {
+    conditions.push(eq(transactionRefunds.accountId, filter.accountId))
+  }
+
+  const rows = await db()
+    .select({
+      id: transactionRefunds.id,
+      transactionId: transactionRefunds.transactionId,
+      amountCents: transactionRefunds.amountCents,
+      occurredOn: transactionRefunds.occurredOn,
+      accountId: transactionRefunds.accountId,
+      accountName: refundAccount.name,
+      note: transactionRefunds.note,
+      createdAt: transactionRefunds.createdAt,
+      transactionOccurredOn: transactions.occurredOn,
+      transactionAmountCents: transactions.amountCents,
+      memberId: transactions.memberId,
+      memberName: members.name,
+      categoryId: transactions.categoryId,
+      categoryName: categories.name,
+      categoryIcon: categories.icon,
+      parentCategoryId: categories.parentId,
+      parentCategoryName: parentCategory.name,
+      parentCategoryIcon: parentCategory.icon,
+      transactionNote: transactions.note,
+    })
+    .from(transactionRefunds)
+    .innerJoin(transactions, eq(transactionRefunds.transactionId, transactions.id))
+    .leftJoin(members, eq(transactions.memberId, members.id))
+    .leftJoin(categories, eq(transactions.categoryId, categories.id))
+    .leftJoin(parentCategory, eq(categories.parentId, parentCategory.id))
+    .leftJoin(refundAccount, eq(transactionRefunds.accountId, refundAccount.id))
+    .where(and(...conditions))
+    .orderBy(
+      desc(transactionRefunds.occurredOn),
+      desc(transactionRefunds.createdAt),
+      desc(transactionRefunds.id),
+    )
+
+  return rows.map((row) => ({
+    id: row.id,
+    transactionId: row.transactionId,
+    amountCents: row.amountCents,
+    occurredOn: row.occurredOn,
+    accountId: row.accountId,
+    accountName: row.accountName,
+    note: row.note,
+    createdAt: row.createdAt.toISOString(),
+    transactionOccurredOn: row.transactionOccurredOn,
+    transactionAmountCents: row.transactionAmountCents,
+    transactionKind: 'expense',
+    memberId: row.memberId,
+    memberName: row.memberName,
+    categoryId: row.categoryId,
+    categoryName: row.categoryName,
+    parentCategoryId: row.parentCategoryId,
+    parentCategoryName: row.parentCategoryName,
+    categoryIcon: row.parentCategoryIcon ?? row.categoryIcon,
+    transactionNote: row.transactionNote,
+  }))
+}
+
+/** 读取单笔账目的累计已退款总额（分）。 */
+export async function loadRefundedTotal(transactionId: string): Promise<number> {
+  const [row] = await db()
+    .select({
+      total: sql<string>`coalesce(sum(${transactionRefunds.amountCents}), 0)::text`,
+    })
+    .from(transactionRefunds)
+    .where(eq(transactionRefunds.transactionId, transactionId))
+  return toCents(row?.total ?? 0)
 }
 
 export async function loadTransaction(id: string): Promise<TransactionDto | null> {
   const rows = await baseQuery().where(eq(transactions.id, id)).limit(1)
   const row = rows[0]
-  return row ? toDto(row) : null
+  if (!row) return null
+  const [dto] = await attachRefunds([toDto(row)])
+  return dto ?? null
 }
 
 /** UUID 游标分页，不因新增/删除导致 offset 位移而跳过记录。 */
 export async function loadOfflinePage(after?: string) {
   const rows = await baseQuery().where(after ? gt(transactions.id, after) : undefined)
     .orderBy(asc(transactions.id)).limit(1001)
-  const items = rows.slice(0, 1000).map(toDto)
+  const items = await attachRefunds(rows.slice(0, 1000).map(toDto))
   return { items, next: rows.length > 1000 ? items.at(-1)!.id : null }
 }
 
@@ -195,9 +351,38 @@ export function accountDtoFrom(row: RawAccountRow): AccountDto {
   }
 }
 
-/** 回读单个账户，余额计算与账户列表一致。 */
+/** 回读单个账户，余额计算与账户列表一致（含退款入账）。 */
 export async function loadAccount(id: string): Promise<AccountDto | null> {
   const rows = (await neonSql()`
+    with movements as (
+      select
+        account_id,
+        case
+          when kind = 'income'   then  amount_cents
+          when kind = 'expense'  then -amount_cents
+          when kind = 'transfer' then -amount_cents
+          else 0
+        end as delta_cents
+      from transactions
+      where account_id = ${id}
+      union all
+      select
+        to_account_id as account_id,
+        amount_cents as delta_cents
+      from transactions
+      where kind = 'transfer' and to_account_id = ${id}
+      union all
+      select
+        account_id,
+        amount_cents as delta_cents
+      from transaction_refunds
+      where account_id = ${id}
+    ),
+    agg as (
+      select account_id, sum(delta_cents) as delta_cents, count(*) as txn_count
+      from movements
+      group by account_id
+    )
     select
       a.id,
       a.name,
@@ -210,21 +395,12 @@ export async function loadAccount(id: string): Promise<AccountDto | null> {
       a.include_in_net_worth,
       a.sort_order,
       a.archived_at,
-      a.initial_balance_cents + coalesce(sum(
-        case
-          when t.kind = 'income'   and t.account_id    = a.id then  t.amount_cents
-          when t.kind = 'expense'  and t.account_id    = a.id then -t.amount_cents
-          when t.kind = 'transfer' and t.to_account_id = a.id then  t.amount_cents
-          when t.kind = 'transfer' and t.account_id    = a.id then -t.amount_cents
-          else 0
-        end
-      ), 0) as balance_cents,
-      count(t.id) as txn_count
+      a.initial_balance_cents + coalesce(agg.delta_cents, 0) as balance_cents,
+      coalesce(agg.txn_count, 0) as txn_count
     from accounts a
     left join members m on m.id = a.member_id
-    left join transactions t on (t.account_id = a.id or t.to_account_id = a.id)
+    left join agg on agg.account_id = a.id
     where a.id = ${id}
-    group by a.id, m.name
   `) as unknown as RawAccountRow[]
 
   const row = rows[0]

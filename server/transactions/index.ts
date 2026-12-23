@@ -1,38 +1,57 @@
 /** 流水列表与新建，由服务端统一计算按日分组与合计。 */
-import type { DayGroupDto, TransactionDto, TransactionListResponse } from '../../shared/contracts.ts'
+import type { DayGroupDto, DayRefundDto, TransactionDto, TransactionListResponse } from '../../shared/contracts.ts'
+import { netAmountCentsOf } from '../../shared/refunds.ts'
 import { transactions } from '../../db/schema.ts'
 import { db } from '../_lib/db.ts'
 import { monthRange, todayInAppTimeZone } from '../_lib/period.ts'
-import { checkedMemberId, loadTransaction, loadTransactions, type TransactionFilter } from '../_lib/queries.ts'
+import { checkedMemberId, loadDayRefunds, loadTransaction, loadTransactions, type TransactionFilter } from '../_lib/queries.ts'
 import { ApiError, json, parseBody, parseQuery, route } from '../_lib/route.ts'
 import { transactionCreateSchema, transactionQuerySchema } from '../_lib/validators.ts'
 
-/** 按日分组；倒序分页未完整加载的最早日期标记为 partial。 */
-export function groupByDay(items: TransactionDto[], hasMore: boolean): DayGroupDto[] {
-  const days: DayGroupDto[] = []
-  let current: DayGroupDto | undefined
+/** 按日分组；支出按净额汇总，退款日明细合入对应日期但不计入当日收支合计。 */
+export function groupByDay(
+  items: TransactionDto[],
+  hasMore: boolean,
+  refundItems: DayRefundDto[] = [],
+): DayGroupDto[] {
+  const byDate = new Map<string, DayGroupDto>()
 
-  for (const item of items) {
-    if (!current || current.date !== item.occurredOn) {
-      current = {
-        date: item.occurredOn,
+  function groupFor(date: string): DayGroupDto {
+    let group = byDate.get(date)
+    if (!group) {
+      group = {
+        date,
         expenseCents: 0,
         incomeCents: 0,
         items: [],
+        refundItems: [],
         partial: false,
       }
-      days.push(current)
+      byDate.set(date, group)
     }
+    return group
+  }
+
+  for (const item of items) {
+    const current = groupFor(item.occurredOn)
     current.items.push(item)
-    if (item.kind === 'expense') current.expenseCents += item.amountCents
+    if (item.kind === 'expense') current.expenseCents += netAmountCentsOf(item)
     else if (item.kind === 'income') current.incomeCents += item.amountCents
     // 转账两边相抵，既不计入支出也不计入收入，所以这里没有分支
   }
 
-  const last = days[days.length - 1]
-  if (hasMore && last) last.partial = true
+  for (const refund of refundItems) {
+    const current = groupFor(refund.occurredOn)
+    current.refundItems!.push(refund)
+  }
 
-  return days
+  const lastTxnDate = items.at(-1)?.occurredOn
+  if (hasMore && lastTxnDate) {
+    const lastGroup = byDate.get(lastTxnDate)
+    if (lastGroup) lastGroup.partial = true
+  }
+
+  return [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date))
 }
 
 export default route({
@@ -62,11 +81,14 @@ export default route({
     if (query.categoryId) filter.categoryId = query.categoryId
     if (query.accountId) filter.accountId = query.accountId
 
-    const { items, totalCount } = await loadTransactions(filter)
+    const [{ items, totalCount }, refundItems] = await Promise.all([
+      loadTransactions(filter),
+      loadDayRefunds(filter),
+    ])
     const hasMore = totalCount > items.length
-    const days = groupByDay(items, hasMore)
+    const days = groupByDay(items, hasMore, refundItems)
 
-    const expenseCents = items.reduce((s, i) => (i.kind === 'expense' ? s + i.amountCents : s), 0)
+    const expenseCents = items.reduce((s, i) => (i.kind === 'expense' ? s + netAmountCentsOf(i) : s), 0)
     const incomeCents = items.reduce((s, i) => (i.kind === 'income' ? s + i.amountCents : s), 0)
 
     const payload: TransactionListResponse = {

@@ -25,22 +25,33 @@ async function queryBudgets(month: string, onlyId?: string): Promise<BudgetDto[]
   const periodMonth = monthStart(month)
 
   const rows = (await sql()`
-    with spent as (
+    with refund_totals as (
+      select transaction_id, sum(amount_cents) as refunded_cents
+      from transaction_refunds
+      group by transaction_id
+    ),
+    effective_expenses as (
+      select
+        t.category_id,
+        greatest(0, t.amount_cents - coalesce(rf.refunded_cents, 0)) as net_cents
+      from transactions t
+      left join refund_totals rf on rf.transaction_id = t.id
+      where t.kind = 'expense' and t.occurred_on >= ${from} and t.occurred_on <= ${to}
+    ),
+    spent as (
       select
         coalesce(c.parent_id, c.id) as root_id,
-        sum(t.amount_cents) as amount_cents,
-        count(*) as txn_count
-      from transactions t
-      join categories c on c.id = t.category_id
-      where t.kind = 'expense' and t.occurred_on >= ${from} and t.occurred_on <= ${to}
+        sum(e.net_cents) as amount_cents,
+        count(*) filter (where e.net_cents > 0) as txn_count
+      from effective_expenses e
+      join categories c on c.id = e.category_id
       group by 1
     ),
     total as (
       select
-        coalesce(sum(amount_cents), 0) as amount_cents,
-        count(*) as txn_count
-      from transactions
-      where kind = 'expense' and occurred_on >= ${from} and occurred_on <= ${to}
+        coalesce(sum(net_cents), 0) as amount_cents,
+        count(*) filter (where net_cents > 0) as txn_count
+      from effective_expenses
     )
     select
       b.id,

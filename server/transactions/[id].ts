@@ -2,11 +2,18 @@
 import { eq } from 'drizzle-orm'
 import { categories, transactions } from '../../db/schema.ts'
 import { db } from '../_lib/db.ts'
-import { checkedMemberId, loadTransaction } from '../_lib/queries.ts'
+import { checkedMemberId, loadRefundedTotal, loadTransaction } from '../_lib/queries.ts'
 import { ApiError, json, parseBody, route } from '../_lib/route.ts'
 import { pathId, transactionUpdateSchema } from '../_lib/validators.ts'
 
 export default route({
+  GET: async (req, res) => {
+    const id = pathId(req)
+    const dto = await loadTransaction(id)
+    if (!dto) throw new ApiError(404, '找不到了，可能已经被删除', 'transaction_not_found')
+    json(res, 200, { transaction: dto })
+  },
+
   PATCH: async (req, res) => {
     const id = pathId(req)
     const input = parseBody(req, transactionUpdateSchema)
@@ -15,6 +22,7 @@ export default route({
       .select({
         id: transactions.id,
         kind: transactions.kind,
+        amountCents: transactions.amountCents,
         categoryId: transactions.categoryId,
         accountId: transactions.accountId,
         toAccountId: transactions.toAccountId,
@@ -26,6 +34,22 @@ export default route({
 
     const nextKind = input.kind ?? existing.kind
     const kindChanged = nextKind !== existing.kind
+    const nextAmountCents = input.amountCents ?? existing.amountCents
+    if (existing.kind === 'expense' && (kindChanged || input.amountCents !== undefined)) {
+      const refundedCents = await loadRefundedTotal(id)
+      if (refundedCents > 0) {
+        if (nextKind !== 'expense') {
+          throw new ApiError(400, '已有退款记录的支出不能更改类型，请先删除退款记录', 'has_refunds')
+        }
+        if (nextAmountCents < refundedCents) {
+          throw new ApiError(
+            400,
+            `支出金额不能小于已退款总额（¥${(refundedCents / 100).toFixed(2)}）`,
+            'refund_exceeds_amount',
+          )
+        }
+      }
+    }
     const nextAccountId = input.accountId !== undefined ? input.accountId : existing.accountId
     const nextCategoryId = input.categoryId !== undefined ? input.categoryId : existing.categoryId
     const nextToAccountId = input.toAccountId !== undefined ? input.toAccountId : existing.toAccountId
