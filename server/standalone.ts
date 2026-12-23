@@ -46,6 +46,9 @@ const LONG_CACHE_EXTENSIONS = new Set(['.woff', '.woff2', '.png', '.svg', '.webm
 const CSP_POLICY =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
 
+const GAME_STATIC_CSP_POLICY =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; object-src 'none'"
+
 class BodyTooLargeError extends Error {
   constructor() {
     super('请求体过大')
@@ -118,11 +121,12 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   return text
 }
 
-function setSecurityHeaders(res: ServerResponse): void {
+function setSecurityHeaders(res: ServerResponse, pathname: string): void {
+  const isGameStatic = pathname.startsWith('/games-static/')
   res.setHeader('x-content-type-options', 'nosniff')
   res.setHeader('referrer-policy', 'same-origin')
-  res.setHeader('x-frame-options', 'DENY')
-  res.setHeader('content-security-policy', CSP_POLICY)
+  res.setHeader('x-frame-options', isGameStatic ? 'SAMEORIGIN' : 'DENY')
+  res.setHeader('content-security-policy', isGameStatic ? GAME_STATIC_CSP_POLICY : CSP_POLICY)
   if (process.env.NODE_ENV === 'production') {
     res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains')
   }
@@ -187,10 +191,9 @@ export function createStandaloneHandler(options: StandaloneOptions = {}) {
   const handleApi = options.api ?? apiHandler
 
   return async function standaloneHandler(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    setSecurityHeaders(res)
-
     const rawUrl = req.url ?? '/'
     const rawPathname = rawUrl.split('?')[0] ?? '/'
+    setSecurityHeaders(res, rawPathname)
 
     if (rawPathname === '/api' || rawPathname.startsWith('/api/')) {
       try {
@@ -242,9 +245,13 @@ export function createStandaloneHandler(options: StandaloneOptions = {}) {
       return
     }
 
-    // 缺失的静态资源直接返回 404，不回退到 SPA HTML。
+    // 缺失的静态资源（含小游戏静态目录）直接返回 404，不回退到 SPA HTML。
     const ext = path.extname(pathname).toLowerCase()
-    if (pathname.startsWith('/assets/') || ASSET_EXTENSIONS.has(ext)) {
+    if (
+      pathname.startsWith('/assets/') ||
+      pathname.startsWith('/games-static/') ||
+      ASSET_EXTENSIONS.has(ext)
+    ) {
       res.statusCode = 404
       res.setHeader('content-type', 'text/plain; charset=utf-8')
       res.end(headOnly ? undefined : 'Not Found')

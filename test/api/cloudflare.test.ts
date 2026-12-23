@@ -156,5 +156,8 @@ describe('Cloudflare Workers 适配入口', () => {
     expect(headers).toContain('Cache-Control: no-cache')
     expect(headers).toContain('X-Frame-Options: DENY')
     expect(headers).toContain("img-src 'self' data: blob: https:")
+    expect(headers).toContain('/games-static/*')
+    expect(headers).toContain('X-Frame-Options: SAMEORIGIN')
+    expect(headers).toContain("frame-ancestors 'self'")
   })
 })

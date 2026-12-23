@@ -19,3 +19,13 @@
 
 /manifest.webmanifest
   Cache-Control: public, max-age=604800
+
+/games-static/*
+  ! X-Frame-Options
+  ! Content-Security-Policy
+  X-Frame-Options: SAMEORIGIN
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; object-src 'none'
+  Cache-Control: public, max-age=3600
+
+/games-static/*/index.html
+  Cache-Control: no-cache

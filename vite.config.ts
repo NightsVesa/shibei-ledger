@@ -23,11 +23,12 @@ export default defineConfig({
       includeAssets: ['favicon.svg', 'icons/apple-touch-icon.png'],
       manifest: PWA_MANIFEST,
       workbox: {
-        // 预缓存应用资源与字体，不缓存 API 响应。
+        // 预缓存应用资源与字体，不缓存 API 响应与体积较大的静态小游戏包。
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest,woff2}'],
+        globIgnores: ['games-static/**'],
         navigateFallback: '/index.html',
-        // 私人数据由 IndexedDB 和同步队列管理，API 不进入 HTTP 缓存。
-        navigateFallbackDenylist: [/^\/api\//],
+        // 私人数据由 IndexedDB 和同步队列管理，API 与小游戏静态包均不走 SPA 回退。
+        navigateFallbackDenylist: [/^\/api\//, /^\/games-static\//],
         runtimeCaching: [],
         cleanupOutdatedCaches: true,
       },

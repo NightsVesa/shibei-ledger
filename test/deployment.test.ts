@@ -47,8 +47,19 @@ describe('Vercel Function 拓扑', () => {
   test('API rewrite 优先于 SPA fallback，函数区域仍为新加坡', () => {
     const config = json('vercel.json')
     expect(config.rewrites[0]).toEqual({ source: '/api/:path*', destination: '/api/index' })
+    expect(config.rewrites[1].source).toContain('games-static/')
     expect(config.rewrites[1].destination).toBe('/index.html')
     expect(config.regions).toEqual(['sin1'])
+
+    const gameHeaderRule = config.headers.find((item: { source: string }) => item.source === '/games-static/(.*)')
+    expect(gameHeaderRule).toBeDefined()
+    expect(gameHeaderRule.headers).toContainEqual({ key: 'X-Frame-Options', value: 'SAMEORIGIN' })
+    expect(
+      gameHeaderRule.headers.some(
+        (h: { key: string; value: string }) =>
+          h.key === 'Content-Security-Policy' && h.value.includes("frame-ancestors 'self'"),
+      ),
+    ).toBe(true)
   })
 
   test('只配置一个 Cron 入口，每天跑完整份任务清单', () => {

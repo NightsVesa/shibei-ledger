@@ -13,10 +13,12 @@ let distDir = ''
 beforeAll(() => {
   distDir = mkdtempSync(path.join(os.tmpdir(), 'shibei-standalone-'))
   mkdirSync(path.join(distDir, 'assets'), { recursive: true })
+  mkdirSync(path.join(distDir, 'games-static', 'demo'), { recursive: true })
   writeFileSync(path.join(distDir, 'index.html'), '<!doctype html><html><body>app</body></html>')
   writeFileSync(path.join(distDir, 'sw.js'), 'self.skipWaiting()')
   writeFileSync(path.join(distDir, 'manifest.webmanifest'), '{"name":"shibei"}')
   writeFileSync(path.join(distDir, 'assets', 'app-abc123.js'), 'console.log(1)')
+  writeFileSync(path.join(distDir, 'games-static', 'demo', 'index.html'), '<!doctype html><html><body>game</body></html>')
 })
 
 afterAll(() => {
@@ -121,6 +123,20 @@ describe('独立 Node 生产服务', () => {
 
     const missingIcon = await invoke({ url: '/missing.png' })
     expect(missingIcon.status).toBe(404)
+
+    const gameRoute = await invoke({ url: '/games/ebike-parking-jam' })
+    expect(gameRoute.status).toBe(200)
+    expect(gameRoute.text).toContain('<body>app</body>')
+    expect(gameRoute.headers['x-frame-options']).toBe('DENY')
+
+    const gameStatic = await invoke({ url: '/games-static/demo/index.html' })
+    expect(gameStatic.status).toBe(200)
+    expect(gameStatic.text).toContain('<body>game</body>')
+    expect(gameStatic.headers['x-frame-options']).toBe('SAMEORIGIN')
+    expect(gameStatic.headers['content-security-policy']).toContain("frame-ancestors 'self'")
+
+    const missingGameStatic = await invoke({ url: '/games-static/demo/missing.html' })
+    expect(missingGameStatic.status).toBe(404)
   })
 
   test('支持 HEAD 并阻止路径穿越和非 GET 静态请求', async () => {
