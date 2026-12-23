@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /** 月度概览。支出为负、收入为正，黑底白字突出结余。 */
 import { Gamepad2 } from '@lucide/vue'
-import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, inject, onMounted, ref, watch } from 'vue'
+import { routerKey } from 'vue-router'
 import MemberStats from '@/components/stats/MemberStats.vue'
 import ReceiptFoot from '@/components/receipt/ReceiptFoot.vue'
 import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
@@ -26,7 +26,12 @@ import { formatYuan, formatYuanWithSymbol } from '@/lib/money'
 import { queries } from '@/lib/queries'
 import { useLedgerStore } from '@/stores/ledger'
 
+const router = inject(routerKey, null)
 const ledger = useLedgerStore()
+
+function openGames(): void {
+  void router?.push({ name: 'games' })
+}
 
 const month = ref(toMonthKey(new Date()))
 
@@ -119,13 +124,14 @@ onMounted(() => {
     <div class="mb-3 flex items-center justify-between px-2">
       <div class="flex items-center gap-3">
         <span class="machine counter-ink-soft">{{ isCurrentMonth ? '本月' : '历史' }}</span>
-        <RouterLink
-          :to="{ name: 'games' }"
+        <button
+          type="button"
           class="machine counter-ink-soft inline-flex items-center gap-1 underline decoration-rule decoration-1 underline-offset-2 transition-colors hover:text-ink"
+          @click="openGames"
         >
           <Gamepad2 :size="13" :stroke-width="1.8" aria-hidden="true" />
           <span>小游戏</span>
-        </RouterLink>
+        </button>
       </div>
       <MonthSwitcher v-model="month" />
     </div>
