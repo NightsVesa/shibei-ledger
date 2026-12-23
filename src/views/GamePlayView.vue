@@ -21,9 +21,11 @@ const stageContainerEl = ref<HTMLElement | null>(null)
 const iframeKey = ref(0)
 const loading = ref(true)
 const loadError = ref<string | null>(null)
-const isFullscreen = ref(false)
-const fullscreenSupported = ref(false)
+const isNativeFullscreen = ref(false)
+const isImmersive = ref(false)
 const lastBridgeEvent = ref<MinigameBridgeEvent | null>(null)
+
+const isFullscreen = computed(() => isNativeFullscreen.value || isImmersive.value)
 
 let loadTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -64,20 +66,47 @@ function reloadGame(): void {
 }
 
 function syncFullscreenState(): void {
-  isFullscreen.value = Boolean(document.fullscreenElement)
+  const active = Boolean(document.fullscreenElement)
+  isNativeFullscreen.value = active
+  if (!active) {
+    isImmersive.value = false
+  }
+}
+
+function handleKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && isImmersive.value && !document.fullscreenElement) {
+    isImmersive.value = false
+  }
 }
 
 async function toggleFullscreen(): Promise<void> {
-  if (!fullscreenSupported.value) return
-  try {
-    if (document.fullscreenElement) {
-      await document.exitFullscreen()
-    } else if (stageContainerEl.value?.requestFullscreen) {
-      await stageContainerEl.value.requestFullscreen()
+  if (isFullscreen.value) {
+    isImmersive.value = false
+    if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+      try {
+        await document.exitFullscreen()
+      } catch {
+        // 忽略退出原生全屏时的浏览器兼容异常。
+      }
     }
-  } catch {
-    // 部分移动端浏览器禁止编程全屏，静默回退为当前近全屏布局。
+    return
   }
+
+  // 优先尝试原生 Fullscreen API（桌面端 / Android）；不支持时（如 iOS Safari / PWA）降级为沉浸铺满全屏模式。
+  const canUseNative = Boolean(
+    document.fullscreenEnabled &&
+      stageContainerEl.value &&
+      typeof stageContainerEl.value.requestFullscreen === 'function',
+  )
+  if (canUseNative && stageContainerEl.value) {
+    try {
+      await stageContainerEl.value.requestFullscreen()
+      return
+    } catch {
+      // 原生全屏被拒绝或受限时，自动回退为页面内沉浸全屏。
+    }
+  }
+  isImmersive.value = true
 }
 
 /**
@@ -100,65 +129,68 @@ watch(
 )
 
 onMounted(() => {
-  fullscreenSupported.value = Boolean(
-    document.fullscreenEnabled && typeof HTMLElement.prototype.requestFullscreen === 'function',
-  )
   document.addEventListener('fullscreenchange', syncFullscreenState)
+  window.addEventListener('keydown', handleKeydown)
   window.addEventListener('message', handleWindowMessage)
 })
 
 onBeforeUnmount(() => {
   clearLoadTimer()
   document.removeEventListener('fullscreenchange', syncFullscreenState)
+  window.removeEventListener('keydown', handleKeydown)
   window.removeEventListener('message', handleWindowMessage)
 })
 </script>
 
 <template>
   <div
-    class="flex h-dvh flex-col overflow-hidden pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
+    class="flex h-dvh flex-col overflow-hidden"
+    :class="isImmersive ? 'fixed inset-0 z-50 bg-[#9ee095]' : ''"
   >
-    <!-- 顶部轻量操作栏：返回大厅 / 游戏标题 / 刷新重开 / 全屏切换 -->
+    <!-- 顶部轻量操作栏：合并状态栏安全区，避免露出主站底纹；沉浸全屏时自动隐藏 -->
     <header
-      class="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-rule bg-paper/95 px-3 backdrop-blur-xs"
+      v-if="!isImmersive"
+      class="shrink-0 border-b border-rule bg-paper/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] backdrop-blur-xs"
     >
-      <RouterLink
-        :to="{ name: 'games' }"
-        class="inline-flex min-h-9 shrink-0 items-center gap-1 text-[0.8125rem] text-ink-soft transition-colors hover:text-ink active:text-ink"
-      >
-        <ArrowLeft :size="15" :stroke-width="2" aria-hidden="true" />
-        <span>大厅</span>
-      </RouterLink>
-
-      <h1
-        class="min-w-0 truncate font-mono text-[0.9375rem] leading-none font-medium tracking-[0.06em] text-ink"
-      >
-        {{ game ? game.title : '未找到小游戏' }}
-      </h1>
-
-      <div class="flex shrink-0 items-center gap-1">
-        <button
-          v-if="game"
-          type="button"
-          class="inline-flex size-9 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-paper-sunk hover:text-ink active:bg-rule-soft"
-          title="刷新重开"
-          aria-label="刷新重开"
-          @click="reloadGame"
+      <div class="flex h-11 items-center justify-between gap-2 px-3">
+        <RouterLink
+          :to="{ name: 'games' }"
+          class="inline-flex min-h-9 shrink-0 items-center gap-1 text-[0.8125rem] text-ink-soft transition-colors hover:text-ink active:text-ink"
         >
-          <RotateCw :size="15" :stroke-width="2" aria-hidden="true" />
-        </button>
+          <ArrowLeft :size="15" :stroke-width="2" aria-hidden="true" />
+          <span>大厅</span>
+        </RouterLink>
 
-        <button
-          v-if="game && fullscreenSupported"
-          type="button"
-          class="inline-flex size-9 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-paper-sunk hover:text-ink active:bg-rule-soft"
-          :title="isFullscreen ? '退出全屏' : '全屏游玩'"
-          :aria-label="isFullscreen ? '退出全屏' : '全屏游玩'"
-          @click="toggleFullscreen"
+        <h1
+          class="min-w-0 truncate font-mono text-[0.9375rem] leading-none font-medium tracking-[0.06em] text-ink"
         >
-          <Minimize2 v-if="isFullscreen" :size="15" :stroke-width="2" aria-hidden="true" />
-          <Maximize2 v-else :size="15" :stroke-width="2" aria-hidden="true" />
-        </button>
+          {{ game ? game.title : '未找到小游戏' }}
+        </h1>
+
+        <div class="flex shrink-0 items-center gap-1">
+          <button
+            v-if="game"
+            type="button"
+            class="inline-flex size-9 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-paper-sunk hover:text-ink active:bg-rule-soft"
+            title="刷新重开"
+            aria-label="刷新重开"
+            @click="reloadGame"
+          >
+            <RotateCw :size="15" :stroke-width="2" aria-hidden="true" />
+          </button>
+
+          <button
+            v-if="game"
+            type="button"
+            class="inline-flex size-9 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-paper-sunk hover:text-ink active:bg-rule-soft"
+            :title="isFullscreen ? '退出全屏' : '全屏游玩'"
+            :aria-label="isFullscreen ? '退出全屏' : '全屏游玩'"
+            @click="toggleFullscreen"
+          >
+            <Minimize2 v-if="isFullscreen" :size="15" :stroke-width="2" aria-hidden="true" />
+            <Maximize2 v-else :size="15" :stroke-width="2" aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </header>
 
@@ -180,22 +212,38 @@ onBeforeUnmount(() => {
       </div>
     </main>
 
-    <!-- 居中自适应 9:16 街机容器：移动端近全屏贴合，桌面端精致居中 -->
+    <!-- 居中自适应 9:16 街机容器：移动端直抵底部边缘无底纹缝隙，支持沉浸全屏与桌面端原生全屏 -->
     <main
       v-else
-      class="flex min-h-0 flex-1 items-center justify-center overflow-hidden sm:p-3"
+      class="flex min-h-0 flex-1 items-center justify-center overflow-hidden"
+      :class="
+        isImmersive
+          ? 'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]'
+          : 'sm:p-3'
+      "
       :data-bridge-ready="lastBridgeEvent?.type ?? ''"
     >
       <div
         ref="stageContainerEl"
-        class="relative h-full w-full overflow-hidden bg-ink"
+        class="relative h-full w-full overflow-hidden bg-[#9ee095]"
         :class="
           isFullscreen
             ? 'h-full w-full'
-            : 'sm:h-full sm:max-h-[868px] sm:w-auto sm:max-w-full sm:aspect-[9/16] sm:border-2 sm:border-ink sm:shadow-xl'
+            : 'sm:h-full sm:max-h-[868px] sm:w-auto sm:max-w-full sm:aspect-[9/16] sm:border-2 sm:border-ink sm:bg-ink sm:shadow-xl'
         "
         data-game-stage
       >
+        <!-- 全屏态悬浮退出按钮：贴靠右侧边缘空白区，不遮挡顶部 HUD、棋盘与底部道具键 -->
+        <button
+          v-if="isFullscreen"
+          type="button"
+          class="absolute top-[22%] right-0 z-30 flex h-10 items-center gap-1 rounded-l-full bg-ink/55 pr-2 pl-2.5 text-[0.75rem] font-medium text-paper backdrop-blur-xs transition-colors hover:bg-ink/75 active:bg-ink/85"
+          title="退出全屏"
+          aria-label="退出全屏"
+          @click="toggleFullscreen"
+        >
+          <Minimize2 :size="14" :stroke-width="2" aria-hidden="true" />
+        </button>
         <!-- 加载骨架遮罩 -->
         <div
           v-if="loading && !loadError"

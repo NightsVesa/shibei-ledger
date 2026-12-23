@@ -96,6 +96,17 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
 
     await wrapper.find('button[aria-label="刷新重开"]').trigger('click')
     expect(wrapper.find('[role="status"]').exists()).toBe(true)
+
+    // 不支持原生 Fullscreen API（如 iOS Safari / PWA）时，全屏按钮仍可见并可切换沉浸全屏
+    const enterFullscreen = wrapper.find('button[aria-label="全屏游玩"]')
+    expect(enterFullscreen.exists()).toBe(true)
+    await enterFullscreen.trigger('click')
+    expect(wrapper.find('header').exists()).toBe(false)
+
+    const exitFullscreen = wrapper.find('button[aria-label="退出全屏"]')
+    expect(exitFullscreen.exists()).toBe(true)
+    await exitFullscreen.trigger('click')
+    expect(wrapper.find('header').exists()).toBe(true)
   })
 
   test('未知游戏 slug 展示友好兜底与返回大厅入口', async () => {
