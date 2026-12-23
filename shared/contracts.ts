@@ -96,12 +96,42 @@ export interface CategoryChildDto {
   defaultShared: boolean
 }
 
+export interface TransactionRefundDto {
+  id: string
+  transactionId: string
+  amountCents: number
+  occurredOn: string
+  accountId: string | null
+  accountName: string | null
+  note: string
+  createdAt: string
+}
+
+/** 退款日流水条目：在退款发生当天的小票中展示，不计入当日收支合计。 */
+export interface DayRefundDto extends TransactionRefundDto {
+  transactionOccurredOn: string
+  transactionAmountCents: number
+  transactionKind: 'expense'
+  memberId: string | null
+  memberName: string | null
+  categoryId: string | null
+  categoryName: string | null
+  parentCategoryId: string | null
+  parentCategoryName: string | null
+  categoryIcon: string | null
+  transactionNote: string
+}
+
 export interface TransactionDto {
   memberId: string | null
   memberName: string | null
   id: string
   kind: TransactionKind
   amountCents: number
+  /** 已退款总额（分），仅支出可能大于 0 */
+  refundedCents?: number
+  /** 退款明细列表 */
+  refunds?: TransactionRefundDto[]
   occurredOn: string
   note: string
   categoryId: string | null
@@ -126,6 +156,8 @@ export interface DayGroupDto {
   expenseCents: number
   incomeCents: number
   items: TransactionDto[]
+  /** 当日到账的退款记录（仅作流水核对，已抵扣原账单支出，不计入当日收支合计） */
+  refundItems?: DayRefundDto[]
   /** 当天记录未加载完整时为 true，界面不得展示全天合计。 */
   partial: boolean
 }
@@ -517,17 +549,21 @@ export type ApiErrorCode =
   | 'account_not_found'
   | 'category_not_found'
   | 'transaction_not_found'
+  | 'refund_not_found'
   | 'parent_not_found'
   | 'budget_not_found'
   | 'recurring_not_found'
   | 'subscription_not_found'
   | 'ai_channel_not_found'
   | 'export_too_large'
-  // 金额与转账形态
+  // 金额、退款与转账形态
   | 'amount_invalid'
   | 'amount_overflow'
   | 'missing_to_account'
   | 'same_account'
+  | 'invalid_refund_target'
+  | 'refund_exceeds_amount'
+  | 'has_refunds'
   // 周期规则与订阅
   | 'invalid_schedule'
   | 'invalid_frequency'

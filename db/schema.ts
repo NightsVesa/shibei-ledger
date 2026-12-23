@@ -331,6 +331,35 @@ export const transactions = pgTable(
   ],
 )
 
+//
+// 退款明细（隶属于某一笔支出流水，支持全额与多次部分退款）
+//
+
+export const transactionRefunds = pgTable(
+  'transaction_refunds',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    transactionId: uuid('transaction_id')
+      .notNull()
+      .references(() => transactions.id, { onDelete: 'cascade' }),
+    /** 恒为正数（分），累计退款总额由触发器与应用层共同保证不超过原支出金额 */
+    amountCents: bigint('amount_cents', { mode: 'number' }).notNull(),
+    /** 退款到账日 */
+    occurredOn: date('occurred_on').notNull(),
+    /** 退款入账账户，默认同原付款账户，允许改选或为空 */
+    accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'restrict' }),
+    note: text('note').notNull().default(''),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check('transaction_refunds_amount_positive', sql`${t.amountCents} > 0`),
+    index('transaction_refunds_txn_idx').on(t.transactionId, t.occurredOn, t.createdAt),
+    index('transaction_refunds_occurred_idx').on(t.occurredOn.desc(), t.createdAt.desc(), t.id.desc()),
+    index('transaction_refunds_account_idx').on(t.accountId, t.occurredOn),
+  ],
+)
+
 // 
 // 预算
 // 
@@ -460,6 +489,8 @@ export type Category = typeof categories.$inferSelect
 export type NewCategory = typeof categories.$inferInsert
 export type Transaction = typeof transactions.$inferSelect
 export type NewTransaction = typeof transactions.$inferInsert
+export type TransactionRefund = typeof transactionRefunds.$inferSelect
+export type NewTransactionRefund = typeof transactionRefunds.$inferInsert
 export type Budget = typeof budgets.$inferSelect
 export type NewBudget = typeof budgets.$inferInsert
 export type RecurringRule = typeof recurringRules.$inferSelect
@@ -475,6 +506,7 @@ export const schema = {
   accounts,
   categories,
   transactions,
+  transactionRefunds,
   budgets,
   recurringRules,
   aiChannels,

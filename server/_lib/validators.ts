@@ -199,6 +199,21 @@ export const transactionUpdateSchema = z.object({
   note: noteField.optional(),
 })
 
+export const transactionRefundCreateSchema = z.object({
+  amountCents,
+  occurredOn: dateKey,
+  accountId: uuid.nullish(),
+  note: noteField.default(''),
+})
+
+/** 退款更新 schema 不带任何默认值，未传入字段不改动。 */
+export const transactionRefundUpdateSchema = z.object({
+  amountCents: amountCents.optional(),
+  occurredOn: dateKey.optional(),
+  accountId: uuid.nullish(),
+  note: noteField.optional(),
+})
+
 export const transactionQuerySchema = z
   .object({
     owner: ownerScopeSchema.optional(),
@@ -500,6 +515,8 @@ export type CategoryUpdateInput = z.infer<typeof categoryUpdateSchema>
 export type TransactionCreateInput = z.infer<typeof transactionCreateSchema>
 export type OcrTransactionCreateInput = z.infer<typeof ocrTransactionCreateSchema>
 export type TransactionUpdateInput = z.infer<typeof transactionUpdateSchema>
+export type TransactionRefundCreateInput = z.infer<typeof transactionRefundCreateSchema>
+export type TransactionRefundUpdateInput = z.infer<typeof transactionRefundUpdateSchema>
 export type TransactionQueryInput = z.infer<typeof transactionQuerySchema>
 export type SummaryQueryInput = z.infer<typeof summaryQuerySchema>
 export type StatsQueryInput = z.infer<typeof statsQuerySchema>
@@ -520,13 +537,30 @@ export { amountCents, dateKey, monthKey, uuid }
 export { RECURRENCE_FREQUENCIES }
 
 /** 优先读取路径参数，防止查询参数覆盖 ID。 */
-export function pathId(req: {
-  params?: Record<string, string | undefined>
-  query?: Record<string, string | string[] | undefined>
-}): string {
-  const parsed = uuid.safeParse(queryParam(req, 'id'))
+export function pathParamId(
+  req: {
+    params?: Record<string, string | undefined>
+    query?: Record<string, string | string[] | undefined>
+  },
+  key: string,
+): string {
+  const parsed = uuid.safeParse(queryParam(req, key))
   if (!parsed.success) {
     throw new ApiError(400, '路径里的 ID 不是合法的 UUID', 'invalid_id')
   }
   return parsed.data
+}
+
+export function pathId(req: {
+  params?: Record<string, string | undefined>
+  query?: Record<string, string | string[] | undefined>
+}): string {
+  return pathParamId(req, 'id')
+}
+
+export function pathRefundId(req: {
+  params?: Record<string, string | undefined>
+  query?: Record<string, string | string[] | undefined>
+}): string {
+  return pathParamId(req, 'refundId')
 }

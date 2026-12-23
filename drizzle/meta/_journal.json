@@ -50,6 +50,13 @@
       "when": 1797600000000,
       "tag": "0006_subscriptions",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798034342476,
+      "tag": "0007_transaction_refunds",
+      "breakpoints": true
     }
   ]
 }

@@ -33,6 +33,8 @@ import {
   subscriptionUpdateSchema,
   transactionCreateSchema,
   transactionUpdateSchema,
+  transactionRefundCreateSchema,
+  transactionRefundUpdateSchema,
 } from '../server/_lib/validators.ts'
 
 const UPDATE_SCHEMAS = {
@@ -41,6 +43,7 @@ const UPDATE_SCHEMAS = {
   categoryUpdateSchema,
   subscriptionUpdateSchema,
   transactionUpdateSchema,
+  transactionRefundUpdateSchema,
 } as const
 
 test('更新 schema 对空对象必须解析为空对象（不得注入任何默认值）', () => {
@@ -155,4 +158,28 @@ test('订阅创建与更新校验：试用期日期、提醒天数、安全 URL 
     subscriptionUpdateSchema.parse({ url: 'https://appleid.apple.com' }).url,
     'https://appleid.apple.com',
   )
+})
+
+test('退款创建与更新校验：金额、日期、账户与备注', () => {
+  const accountId = '00000000-0000-4000-8000-000000000002'
+  const created = transactionRefundCreateSchema.parse({
+    amountCents: 10000,
+    occurredOn: '2026-05-02',
+    accountId,
+  })
+  assert.equal(created.amountCents, 10000)
+  assert.equal(created.occurredOn, '2026-05-02')
+  assert.equal(created.accountId, accountId)
+  assert.equal(created.note, '')
+
+  assert.equal(transactionRefundCreateSchema.safeParse({ amountCents: 0, occurredOn: '2026-05-02' }).success, false)
+  assert.equal(transactionRefundCreateSchema.safeParse({ amountCents: -100, occurredOn: '2026-05-02' }).success, false)
+  assert.equal(transactionRefundCreateSchema.safeParse({ amountCents: 100, occurredOn: '2026-02-30' }).success, false)
+  assert.equal(transactionRefundCreateSchema.safeParse({ amountCents: 100, occurredOn: '2026-05-02', accountId: 'bad' }).success, false)
+
+  assert.deepEqual(transactionRefundUpdateSchema.parse({ amountCents: 5000, note: ' 差价 ' }), {
+    amountCents: 5000,
+    note: '差价',
+  })
+  assert.deepEqual(transactionRefundUpdateSchema.parse({ accountId: null }), { accountId: null })
 })
