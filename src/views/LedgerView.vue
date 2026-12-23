@@ -10,7 +10,8 @@ import DisclosurePanel from '@/components/DisclosurePanel.vue'
 import ReceiptRule from '@/components/receipt/ReceiptRule.vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { openTxnSheetForEdit } from '@/composables/useTxnSheet'
+import { openRefundSheetByTransactionId, openTxnSheetForEdit } from '@/composables/useTxnSheet'
+import type { DayRefundDto } from '@shared/contracts'
 import { useResource } from '@/composables/useResource'
 import { monthPeriodLabel, monthShortName, toDateKey, toMonthKey } from '@/lib/date'
 import { computeStreaks } from '@/lib/streak'
@@ -48,6 +49,11 @@ const current = computed(() =>
 
 const loadingCurrent = computed(() => current.value === null && page.error.value === null)
 const atLimit = computed(() => current.value !== null && current.value.list.limit >= MAX_LIMIT)
+const hasRecords = computed(() => current.value !== null && (current.value.list.totalCount > 0 || current.value.list.days.length > 0))
+
+function onPickRefund(refund: DayRefundDto): void {
+  void openRefundSheetByTransactionId(refund.transactionId, refund.id)
+}
 
 /** 卷头条上的期间：2026 年 10 月 */
 const periodLabel = computed(() => monthPeriodLabel(month.value))
@@ -188,7 +194,7 @@ function showMore(): void {
           <p v-if="rollMeta" class="machine ml-auto whitespace-nowrap text-right leading-none">{{ rollMeta }}</p>
         </div>
 
-        <template v-if="current.list.totalCount === 0">
+        <template v-if="!hasRecords">
           <p class="pt-4 text-[0.875rem] leading-relaxed text-ink-soft">
             暂无账目
           </p>
@@ -323,7 +329,7 @@ function showMore(): void {
       <TransitionGroup
         name="receipt-list"
         tag="div"
-        v-if="current.list.totalCount > 0"
+        v-if="hasRecords"
         class="space-y-6"
         :class="calendarOpen ? 'mt-0' : 'mt-5'"
       >
@@ -334,6 +340,7 @@ function showMore(): void {
           :group="group"
           :show-owner="ledger.currentScope === 'all'"
           @pick="openTxnSheetForEdit"
+          @pick-refund="onPickRefund"
         />
       </TransitionGroup>
 
@@ -349,7 +356,7 @@ function showMore(): void {
 
     <!-- 卷尾：这一卷到这里的记号 -->
     <div
-      v-if="current && current.list.totalCount > 0"
+      v-if="hasRecords"
       class="px-2 pt-6"
       data-ledger-end
     >

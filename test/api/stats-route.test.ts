@@ -53,7 +53,8 @@ describe('统计接口', () => {
     expect(sqlTag).toHaveBeenCalledTimes(1)
     expect(session).toHaveBeenCalledTimes(1)
     const [strings, from, to] = sqlTag.mock.calls[0]!
-    expect(strings.join('')).toContain('max(t.amount_cents) as maximum_cents')
+    expect(strings.join('')).toContain('max(e.effective_cents) as maximum_cents')
+    expect(strings.join('')).toContain('transaction_refunds')
     expect(strings.join('')).toContain('as small_cents')
     expect(strings.join('')).toContain('coalesce(c.parent_id, c.id) as category_id')
     expect(from).toBe('2025-10-01')

@@ -234,6 +234,7 @@ onMounted(() => {
               "
               :note="transaction.note || null"
               :amount-cents="transaction.amountCents"
+              :refunded-cents="transaction.refundedCents"
               :kind="transaction.kind"
             />
           </button>

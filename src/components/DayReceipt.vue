@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 每日账单。合计须响应分组数据更新，支出与收入分开显示。 */
+/** 每日账单。合计须响应分组数据更新，支出与收入分开显示，支持退款日双展示。 */
 import { computed } from 'vue'
 import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
 import ReceiptLine from '@/components/receipt/ReceiptLine.vue'
@@ -7,11 +7,14 @@ import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
 import ReceiptRule from '@/components/receipt/ReceiptRule.vue'
 import ReceiptTotal from '@/components/receipt/ReceiptTotal.vue'
 import { weekdayOfDateKey } from '@/lib/date'
-import type { DayGroupDto, TransactionDto } from '@shared/contracts'
+import type { DayGroupDto, DayRefundDto, TransactionDto } from '@shared/contracts'
 
 const props = defineProps<{ group: DayGroupDto; showOwner?: boolean }>()
 
-const emit = defineEmits<{ (e: 'pick', transaction: TransactionDto): void }>()
+const emit = defineEmits<{
+  (e: 'pick', transaction: TransactionDto): void
+  (e: 'pickRefund', refund: DayRefundDto): void
+}>()
 
 /** 票头：10月11日 周三 */
 const title = computed(() => {
@@ -24,6 +27,23 @@ const code = computed(() => `NO.${props.group.date.replaceAll('-', '')}`)
 
 const dayExpense = computed(() => props.group.expenseCents)
 const dayIncome = computed(() => props.group.incomeCents)
+const refundItems = computed(() => props.group.refundItems ?? [])
+
+/** 当日无有效收支时的说明文案，区分纯转账、纯退款与已全退支出。 */
+const zeroTotalCaption = computed(() => {
+  const hasTransfers = props.group.items.some((item) => item.kind === 'transfer')
+  const hasExpenses = props.group.items.some((item) => item.kind === 'expense')
+  const hasRefundEntries = refundItems.value.length > 0
+  if (hasExpenses) return '本日支出已全额退款'
+  if (hasTransfers && hasRefundEntries) return '本日只有转账与退款，不计入当日收支'
+  if (hasRefundEntries) return '本日只有退款，已抵扣原账单支出'
+  return '本日只有转账，不计入收支'
+})
+
+function shortMonthDay(dateKey: string): string {
+  const [, month, day] = dateKey.split('-')
+  return `${month}/${day}`
+}
 </script>
 
 <template>
@@ -54,7 +74,29 @@ const dayIncome = computed(() => props.group.incomeCents)
           "
           :note="transaction.note || null"
           :amount-cents="transaction.amountCents"
+          :refunded-cents="transaction.refundedCents"
           :kind="transaction.kind"
+        />
+      </button>
+
+      <div v-if="group.items.length > 0 && refundItems.length > 0" class="my-1 border-t border-dashed border-rule-soft" />
+
+      <button
+        v-for="refund in refundItems"
+        :key="`refund-${refund.id}`"
+        type="button"
+        class="block w-full text-left transition-colors active:bg-paper-sunk"
+        @click="emit('pickRefund', refund)"
+      >
+        <ReceiptLine
+          variant="refund"
+          :title="`退款 · ${refund.categoryName ?? '未分类'}`"
+          :badge="`抵扣 ${shortMonthDay(refund.transactionOccurredOn)}`"
+          :owner="showOwner ? (refund.memberId === null ? '共同' : refund.memberName) : null"
+          :account="refund.accountName"
+          :note="refund.note || refund.transactionNote || null"
+          :amount-cents="refund.amountCents"
+          kind="income"
         />
       </button>
     </div>
@@ -75,11 +117,11 @@ const dayIncome = computed(() => props.group.incomeCents)
 
           <ReceiptTotal v-else-if="dayExpense > 0" label="当日合计" :amount-cents="dayExpense" sign="expense" />
 
-          <!-- 仅有转账时合计为零，不显示收支符号。 -->
+          <!-- 仅有转账、纯退款或全额退款时合计为零，不显示收支符号。 -->
           <template v-else>
             <ReceiptTotal label="当日合计" :amount-cents="0" sign="none" />
             <p class="mt-1.5 text-right text-[0.75rem] leading-snug text-ink-faint">
-              本日只有转账，不计入收支
+              {{ zeroTotalCaption }}
             </p>
           </template>
         </div>

@@ -91,4 +91,48 @@ describe('流水卷头与日历', () => {
     expect(empty.find('.coverage-strip').exists()).toBe(false)
     expect(empty.text()).toContain('点击「记一笔」开始记账')
   })
+
+  test('当月仅有跨月退款到账记录时仍展示退款日小票', async () => {
+    vi.mocked(queries.transactions).mockResolvedValueOnce({
+      ...list,
+      totalCount: 0,
+      totals: { expenseCents: 0, incomeCents: 0, balanceCents: 0, count: 0 },
+      days: [
+        {
+          date: '2026-03-05',
+          expenseCents: 0,
+          incomeCents: 0,
+          items: [],
+          refundItems: [
+            {
+              id: 'rf-1',
+              transactionId: 'txn-prev',
+              amountCents: 8800,
+              occurredOn: '2026-03-05',
+              accountId: 'acc-1',
+              accountName: '支付宝',
+              note: '退差价',
+              createdAt: '2026-03-05T08:00:00.000Z',
+              transactionOccurredOn: '2026-02-28',
+              transactionAmountCents: 20000,
+              transactionKind: 'expense',
+              memberId: null,
+              memberName: null,
+              categoryId: 'c1',
+              categoryName: '服饰',
+              parentCategoryId: 'p1',
+              parentCategoryName: '购物',
+              categoryIcon: 'ShoppingBag',
+              transactionNote: '外套',
+            },
+          ],
+          partial: false,
+        },
+      ],
+    })
+    const wrapper = await page()
+    expect(wrapper.text()).not.toContain('点击「记一笔」开始记账')
+    expect(wrapper.text()).toContain('退款 · 服饰')
+    expect(wrapper.text()).toContain('抵扣 02/28')
+  })
 })

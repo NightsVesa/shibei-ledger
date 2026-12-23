@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, test, vi } from 'vitest'
 import TxnSheet from '@/components/TxnSheet.vue'
 import { useLedgerStore } from '@/stores/ledger'
-import { openTxnSheet, openTxnSheetForEdit, useTxnSheet } from '@/composables/useTxnSheet'
+import { openTxnSheet, openTxnSheetForEdit, useRefundSheet, useTxnSheet } from '@/composables/useTxnSheet'
 import type { TransactionDto } from '@shared/contracts'
 
 const { update } = vi.hoisted(() => ({ update: vi.fn() }))
@@ -41,6 +41,7 @@ function setup() {
 }
 afterEach(() => {
   useTxnSheet().open.value = false
+  useRefundSheet().open.value = false
   localStorage.removeItem('shibei:last-account')
   update.mockClear()
   vi.restoreAllMocks()
@@ -210,4 +211,42 @@ test('物理键盘直输避开输入框、选择器、快捷键和关闭后的�
   expect(amount.element.value).toBe('8.5')
   wrapper.unmount()
   expect(key('8')).toBe(false)
+})
+
+test('编辑已有退款的支出时显示退款管理入口，并拦截改类型与低于已退总额的金额', async () => {
+  const refundedTxn = {
+    ...expense,
+    amountCents: 30000,
+    refundedCents: 12000,
+    refunds: [
+      {
+        id: 'rf-1',
+        transactionId: 'txn',
+        amountCents: 12000,
+        occurredOn: '2026-12-02',
+        accountId: 'member',
+        accountName: 'member',
+        note: '部分退货',
+        createdAt: '2026-12-02T01:00:00.000Z',
+      },
+    ],
+  }
+  const { wrapper, amount, save } = await edit(refundedTxn)
+  expect(wrapper.text()).toContain('已退 ¥120.00')
+  expect(wrapper.text()).toContain('实付 ¥180.00')
+
+  // 禁止切换到收入
+  await wrapper.get('#txn-income-tab').trigger('click')
+  expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe('支出')
+
+  // 金额改小到 100（小于已退 120）时阻止提交
+  await amount.setValue('100')
+  await save.trigger('click')
+  expect(update).not.toHaveBeenCalled()
+
+  // 点击退款管理条打开 RefundSheet
+  await wrapper.findAll('button').find((b) => b.text().includes('管理'))!.trigger('click')
+  expect(useRefundSheet().open.value).toBe(true)
+  expect(useRefundSheet().target.value?.id).toBe('txn')
+  wrapper.unmount()
 })

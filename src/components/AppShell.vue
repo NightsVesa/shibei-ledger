@@ -3,6 +3,7 @@
 import { ref, watch } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import AppNav from '@/components/AppNav.vue'
+import RefundSheet from '@/components/RefundSheet.vue'
 import TxnSheet from '@/components/TxnSheet.vue'
 import OfflineStatus from '@/components/OfflineStatus.vue'
 
@@ -42,7 +43,8 @@ function restorePage(element: Element): void {
     </main>
     <AppNav />
 
-    <!-- 记账面板常驻，切页时保留输入。 -->
+    <!-- 记账面板与退款面板常驻，切页时保留输入。 -->
     <TxnSheet />
+    <RefundSheet />
   </div>
 </template>

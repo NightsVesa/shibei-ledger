@@ -93,6 +93,7 @@ watch(() => ledger.revision, () => void page.load())
             <summary class="min-h-8 cursor-pointer">统计说明</summary>
             <ul class="space-y-2 py-2 leading-relaxed">
               <li>分类合并子分类；转账不计入收支。</li>
+              <li>退款抵扣原支出账单，全额退款不计入有效支出笔数。</li>
               <li>结余率 = 结余 ÷ 收入；无收入时不计算。</li>
               <li>日均和天数只算已过日期。</li>
               <li>月均只算有账目的已结束月份。</li>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 账目编辑面板，金额、分类、账户与日期分栏显示。 */
-import { ChevronRight, Trash2 } from '@lucide/vue'
+import { ChevronRight, RotateCcw, Trash2 } from '@lucide/vue'
 import OwnerPicker from '@/components/OwnerPicker.vue'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
@@ -29,11 +29,12 @@ import { ApiError } from '@/lib/api'
 import { online } from '@/lib/offline'
 import { vAmountChange } from '@/lib/motion'
 import { toDateKey } from '@/lib/date'
-import { centsToInputValue, parseYuanToCents, sanitizeAmountInput } from '@/lib/money'
+import { centsToInputValue, formatYuan, parseYuanToCents, sanitizeAmountInput } from '@/lib/money'
 import { queries } from '@/lib/queries'
-import { useTxnSheet } from '@/composables/useTxnSheet'
+import { openRefundSheet, useTxnSheet } from '@/composables/useTxnSheet'
 import { useLedgerStore } from '@/stores/ledger'
 import type { TransactionKind } from '@shared/domain'
+import { hasRefunds, isFullyRefunded, netAmountCentsOf, refundedCentsOf } from '@shared/refunds'
 
 const { open, editing, draft } = useTxnSheet()
 const ledger = useLedgerStore()
@@ -170,6 +171,10 @@ watch(open, (isOpen, _, onCleanup) => {
 /** 仅在用户主动切换时保存草稿，避免打开另一笔账时覆盖回填值。 */
 function onKindChange(next: TransactionKind): void {
   if (next === kind.value) return
+  if (editingHasRefunds.value && next !== 'expense') {
+    toast.error('已有退款记录的支出不能更改类型，请先删除退款记录')
+    return
+  }
   if (kind.value === 'transfer') draftToAccountId = toAccountId.value
   else draftCategoryByKind[kind.value] = categoryId.value
 
@@ -269,11 +274,19 @@ function onTransferInPicked(id: string): void {
   if (accountId.value === id) accountId.value = null
 }
 
+const editingRefundedCents = computed(() => (editing.value ? refundedCentsOf(editing.value) : 0))
+const editingHasRefunds = computed(() => (editing.value ? hasRefunds(editing.value) : false))
+const editingRefundCount = computed(() => editing.value?.refunds?.length ?? 0)
+const editingFullyRefunded = computed(() => (editing.value ? isFullyRefunded(editing.value) : false))
+const editingNetCents = computed(() => (editing.value ? netAmountCentsOf(editing.value) : 0))
+const canOpenRefund = computed(() => editing.value !== null && editing.value.kind === 'expense' && kind.value === 'expense')
+
 // 可提交性
 
 /** 支出与收入须选择分类，确保统计与预算归属明确。 */
 const canSave = computed(() => {
   if (amountCents.value <= 0) return false
+  if (editingHasRefunds.value && amountCents.value < editingRefundedCents.value) return false
   if (kind.value === 'transfer') {
     return (
       accountId.value !== null && toAccountId.value !== null && accountId.value !== toAccountId.value
@@ -284,6 +297,9 @@ const canSave = computed(() => {
 
 /** 提交被拦下的原因，改由弹窗说明。 */
 const blockedReason = computed(() => {
+  if (editingHasRefunds.value && amountCents.value > 0 && amountCents.value < editingRefundedCents.value) {
+    return `支出金额不能小于已退款总额（¥${formatYuan(editingRefundedCents.value)}）。`
+  }
   if (kind.value === 'transfer') {
     if (!toAccountName.value) return '转账需要选择转入账户。'
     if (accountId.value === toAccountId.value) return '转出与转入不能是同一个账户。'
@@ -480,6 +496,32 @@ async function remove(): Promise<void> {
       <OwnerPicker v-if="ledger.members.length" :model-value="memberId" class="border-t border-rule-soft px-5 py-1.5"
         @update:model-value="pickOwner" />
 
+      <!-- 退款入口（仅编辑支出账目时显示） -->
+      <button
+        v-if="canOpenRefund && editing"
+        type="button"
+        class="flex w-full items-center justify-between gap-2 border-t border-rule-soft px-5 py-2.5 text-left transition-colors active:bg-paper-sunk"
+        @click="openRefundSheet(editing)"
+      >
+        <span class="flex min-w-0 items-center gap-1.5">
+          <RotateCcw :size="14" :stroke-width="1.9" class="shrink-0 text-ink-soft" aria-hidden="true" />
+          <span v-if="editingHasRefunds" class="truncate text-[0.8125rem] text-ink">
+            {{ editingFullyRefunded ? '已全额退款' : `已退 ¥${formatYuan(editingRefundedCents)}` }}
+            <span class="text-ink-faint">
+              （{{ editingRefundCount > 0 ? `${editingRefundCount} 笔 · ` : '' }}实付 ¥{{ formatYuan(editingNetCents) }}）
+            </span>
+          </span>
+          <span v-else class="truncate text-[0.8125rem] text-ink-soft">
+            退款
+            <span class="text-ink-faint"> · 支持全额或部分退款</span>
+          </span>
+        </span>
+        <span class="flex shrink-0 items-center gap-0.5 text-[0.75rem] text-ink">
+          <span>{{ editingHasRefunds ? '管理' : '发起退款' }}</span>
+          <ChevronRight :size="14" :stroke-width="2" class="text-ink-faint" aria-hidden="true" />
+        </span>
+      </button>
+
       <!-- 收银机键盘-->
       <NumberPad @input="onPadInput" />
 
@@ -531,7 +573,12 @@ async function remove(): Promise<void> {
       <DialogHeader>
         <DialogTitle class="font-mono font-medium">删除这一笔？</DialogTitle>
         <DialogDescription class="text-[0.875rem] leading-relaxed text-ink-soft">
-          删除后不可恢复，相关账户的余额会随之调整。
+          <template v-if="editingHasRefunds">
+            这笔账目包含 {{ editingRefundCount }} 笔退款（共 ¥{{ formatYuan(editingRefundedCents) }}），删除后退款记录也会一并删除，相关账户的余额会随之调整。
+          </template>
+          <template v-else>
+            删除后不可恢复，相关账户的余额会随之调整。
+          </template>
         </DialogDescription>
       </DialogHeader>
       <DialogFooter class="flex-row justify-end gap-2">

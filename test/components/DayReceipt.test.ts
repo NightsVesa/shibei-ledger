@@ -174,4 +174,67 @@ describe('DayReceipt 的形制', () => {
     expect(textOf(wrapper)).toContain('微信钱包')
     expect(textOf(wrapper)).toContain('支付宝')
   })
+
+  test('部分退款与全额退款展示净支出、标签与原价，且日计与各行净额一致', () => {
+    const partial = { ...txn('t1', 30000, 'expense'), refundedCents: 10000 }
+    const full = { ...txn('t2', 15000, 'expense'), refundedCents: 15000 }
+    const group: DayGroupDto = {
+      date: '2026-10-14',
+      expenseCents: 20000,
+      incomeCents: 0,
+      items: [partial, full],
+      refundItems: [],
+      partial: false,
+    }
+    const wrapper = mount(DayReceipt, { props: { group } })
+    expect(textOf(wrapper)).toContain('已退 100.00')
+    expect(textOf(wrapper)).toContain('原 300.00')
+    expect(textOf(wrapper)).toContain('已全退')
+    expect(textOf(wrapper)).toContain('原 150.00')
+
+    const { expenseRowSumCents, dayTotalCents } = readRendered(wrapper)
+    expect(expenseRowSumCents).toBe(20000)
+    expect(dayTotalCents).toBe(-20000)
+  })
+
+  test('仅含退款日条目的小票展示退款明细与提示，不计入当日收支，点击触发 pickRefund', async () => {
+    const refund = {
+      id: 'rf-1',
+      transactionId: 't1',
+      amountCents: 10000,
+      occurredOn: '2026-10-14',
+      accountId: 'a1',
+      accountName: '支付宝',
+      note: '退差价',
+      createdAt: '2026-10-14T08:00:00.000Z',
+      transactionOccurredOn: '2026-09-28',
+      transactionAmountCents: 30000,
+      transactionKind: 'expense' as const,
+      memberId: null,
+      memberName: null,
+      categoryId: 'c1',
+      categoryName: '服饰',
+      parentCategoryId: 'p1',
+      parentCategoryName: '购物',
+      categoryIcon: 'ShoppingBag',
+      transactionNote: '运动鞋',
+    }
+    const group: DayGroupDto = {
+      date: '2026-10-14',
+      expenseCents: 0,
+      incomeCents: 0,
+      items: [],
+      refundItems: [refund],
+      partial: false,
+    }
+    const wrapper = mount(DayReceipt, { props: { group } })
+    expect(textOf(wrapper)).toContain('退款 · 服饰')
+    expect(textOf(wrapper)).toContain('抵扣 09/28')
+    expect(textOf(wrapper)).toContain('+100.00')
+    expect(textOf(wrapper)).toContain('本日只有退款，已抵扣原账单支出')
+    expect(readRendered(wrapper).dayTotalCents).toBe(0)
+
+    await wrapper.find('button').trigger('click')
+    expect(wrapper.emitted('pickRefund')?.[0]).toEqual([refund])
+  })
 })
