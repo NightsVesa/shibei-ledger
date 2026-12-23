@@ -158,6 +158,22 @@
         if (savedStars && typeof savedStars === 'object') this.levelStars = savedStars;
       } catch (_) {}
 
+      // 按已通关星级校准最高解锁关（清理旧版无锁时误点高关留下的虚假进度，同时 100% 保留真实通关存档）。
+      const maxCleared = Object.keys(this.levelStars).reduce((max, k) => {
+        const n = parseInt(k, 10);
+        return !isNaN(n) && Number(this.levelStars[k]) > 0 ? Math.max(max, n) : max;
+      }, 0);
+      this.highestUnlocked = Math.max(1, maxCleared + 1);
+
+      let resumeLevel = this.highestUnlocked;
+      try {
+        const savedCur = parseInt(localStorage.getItem('ebike_current_lvl') || '', 10);
+        if (!isNaN(savedCur) && savedCur >= 1 && savedCur <= this.highestUnlocked) {
+          resumeLevel = savedCur;
+        }
+        localStorage.setItem('ebike_highest_lvl', String(this.highestUnlocked));
+      } catch (_) {}
+
       this._initThree();
       this._bindUI();
       this._bindInput();
@@ -165,7 +181,7 @@
 
       window.addEventListener('resize', () => this.handleResize());
 
-      this.startLevel(1, false);
+      this.startLevel(resumeLevel, false);
       this.lastTs = performance.now();
       this.rafId = requestAnimationFrame((ts) => this.loop(ts));
     },
@@ -334,15 +350,15 @@
     },
 
     startLevel(levelNum, showBanner) {
-      this.currentLevel = levelNum;
-      if (levelNum > this.highestUnlocked) {
-        this.highestUnlocked = levelNum;
-        try { localStorage.setItem('ebike_highest_lvl', String(this.highestUnlocked)); } catch (_) {}
-      }
+      const targetLevel = Math.max(1, Math.min(levelNum, this.highestUnlocked));
+      this.currentLevel = targetLevel;
+      try {
+        localStorage.setItem('ebike_current_lvl', String(this.currentLevel));
+      } catch (_) {}
 
       this._clearWorld();
 
-      const data = Levels.generateLevel(levelNum, this.replaySeedOffset);
+      const data = Levels.generateLevel(targetLevel, this.replaySeedOffset);
       const st = this.state;
       st.config = data.config;
       st.cols = data.cols;
@@ -1548,6 +1564,9 @@
         this.highestUnlocked = this.currentLevel + 1;
         try { localStorage.setItem('ebike_highest_lvl', String(this.highestUnlocked)); } catch (_) {}
       }
+      try {
+        localStorage.setItem('ebike_current_lvl', String(Math.min(this.currentLevel + 1, this.highestUnlocked)));
+      } catch (_) {}
 
       const rank = Levels.WIN_RANKS[Math.min(this.currentLevel - 1, Levels.WIN_RANKS.length - 1)];
       const nextCfg = Levels.getLevelConfig(this.currentLevel + 1);
@@ -2082,9 +2101,15 @@
     _openLevelModal() {
       const list = document.getElementById('level-list');
       list.innerHTML = '';
+      const totalStars = Object.values(this.levelStars).reduce((sum, n) => sum + (Number(n) || 0), 0);
+      const summaryEl = document.getElementById('level-progress-summary');
+      if (summaryEl) {
+        summaryEl.textContent = `本地存档：已解锁至第 ${this.highestUnlocked} 关 · 累计 ${totalStars}⭐`;
+      }
       const maxDisplay = Math.max(12, this.highestUnlocked + 2);
       for (let i = 1; i <= maxDisplay; i++) {
         const cfg = Levels.getLevelConfig(i);
+        const locked = i > this.highestUnlocked;
         const earned = this.levelStars[i] || 0;
         const starStr = earned > 0 ? ' ' + '⭐'.repeat(earned) : '';
         const extras = [
@@ -2093,23 +2118,35 @@
         ].filter(Boolean).join(' · ');
 
         const btn = document.createElement('button');
-        btn.className = 'level-row-btn' + (i === this.currentLevel ? ' current' : '');
+        btn.className =
+          'level-row-btn' +
+          (i === this.currentLevel ? ' current' : '') +
+          (locked ? ' locked' : '');
+        btn.disabled = locked;
+        if (locked) btn.setAttribute('aria-disabled', 'true');
         btn.innerHTML = `
           <div>
-            <div class="level-row-title">第 ${cfg.level} 关 · ${cfg.name}</div>
+            <div class="level-row-title">${locked ? '🔒 ' : ''}第 ${cfg.level} 关 · ${cfg.name}</div>
             <div class="level-row-sub">${cfg.cols}×${cfg.rows} · ${cfg.numColors} 色${extras ? ' · ' + extras : ''}</div>
           </div>
-          <div class="level-award"><span class="level-row-tag ${cfg.hard ? 'hell' : ''}">${cfg.tierLabel}</span>${starStr}</div>
+          <div class="level-award">${
+            locked
+              ? '<span class="level-row-tag locked-tag">未解锁</span>'
+              : `<span class="level-row-tag ${cfg.hard ? 'hell' : ''}">${cfg.tierLabel}</span>${starStr}`
+          }</div>
         `;
-        btn.addEventListener('click', () => {
-          Audio.playTap();
-          this.replaySeedOffset = 0;
-          this.startLevel(i, true);
-        });
+        if (!locked) {
+          btn.addEventListener('click', () => {
+            Audio.playTap();
+            this.replaySeedOffset = 0;
+            this.startLevel(i, true);
+          });
+        }
         list.appendChild(btn);
       }
       document.getElementById('modal-levels').classList.remove('hidden');
-      list.querySelector('.current').scrollIntoView({ block: 'nearest' });
+      const currentRow = list.querySelector('.current');
+      if (currentRow) currentRow.scrollIntoView({ block: 'nearest' });
     },
   };
 

@@ -624,10 +624,13 @@ html, body {
 .level-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 360px; }
 .level-row-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 11px 13px; border-radius: 15px; border: 2px solid #fde68a; background: #ffffff; color: var(--ink-dark); cursor: pointer; text-align: left; }
 .level-row-btn.current { border-color: #0ea5e9; background: #e0f2fe; }
+.level-row-btn.locked { border-color: #cbd5e1; background: #f8fafc; opacity: 0.62; cursor: not-allowed; }
 .level-row-title { font-size: 14px; font-weight: 900; color: #1e293b; }
 .level-row-sub { font-size: 11px; color: #64748b; font-weight: 600; margin-top: 2px; }
 .level-row-tag { font-size: 11px; font-weight: 900; padding: 3px 9px; border-radius: 999px; background: #dcfce7; color: #15803d; }
 .level-row-tag.hell { background: #ffe4e6; color: #be123c; }
+.level-row-tag.locked-tag { background: #e2e8f0; color: #64748b; }
+.level-progress-summary { margin: -4px 0 10px; padding: 6px 10px; border-radius: 10px; background: #fef3c7; border: 1.5px solid #fde68a; font-size: 12px; font-weight: 800; color: #92400e; text-align: left; }
 .level-tip { margin-top: 12px; font-size: 11px; font-weight: 600; color: #78350f; line-height: 1.45; text-align: left; }
 
 /* ---------- Fake Ad Parody Overlay ---------- */
