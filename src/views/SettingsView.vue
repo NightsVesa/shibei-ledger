@@ -22,6 +22,7 @@ import AppearanceSection from '@/components/settings/AppearanceSection.vue'
 import AiChannelSection from '@/components/settings/AiChannelSection.vue'
 import BudgetSection from '@/components/settings/BudgetSection.vue'
 import ExportSection from '@/components/settings/ExportSection.vue'
+import MinigameSection from '@/components/settings/MinigameSection.vue'
 import RecurringSection from '@/components/settings/RecurringSection.vue'
 import SubscriptionSection from '@/components/settings/SubscriptionSection.vue'
 
@@ -356,6 +357,11 @@ async function logout(): Promise<void> {
       <!-- 导出 -->
       <ReceiptPaper>
         <ExportSection />
+      </ReceiptPaper>
+
+      <!-- 小游戏 -->
+      <ReceiptPaper flush>
+        <MinigameSection />
       </ReceiptPaper>
 
 

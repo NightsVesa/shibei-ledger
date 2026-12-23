@@ -1,6 +1,8 @@
 <script setup lang="ts">
 /** 月度概览。支出为负、收入为正，黑底白字突出结余。 */
+import { Gamepad2 } from '@lucide/vue'
 import { computed, onMounted, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import MemberStats from '@/components/stats/MemberStats.vue'
 import ReceiptFoot from '@/components/receipt/ReceiptFoot.vue'
 import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
@@ -115,7 +117,16 @@ onMounted(() => {
 <template>
   <div class="px-3 pt-4 pb-6">
     <div class="mb-3 flex items-center justify-between px-2">
-      <span class="machine counter-ink-soft">{{ isCurrentMonth ? '本月' : '历史' }}</span>
+      <div class="flex items-center gap-3">
+        <span class="machine counter-ink-soft">{{ isCurrentMonth ? '本月' : '历史' }}</span>
+        <RouterLink
+          :to="{ name: 'games' }"
+          class="machine counter-ink-soft inline-flex items-center gap-1 underline decoration-rule decoration-1 underline-offset-2 transition-colors hover:text-ink"
+        >
+          <Gamepad2 :size="13" :stroke-width="1.8" aria-hidden="true" />
+          <span>小游戏</span>
+        </RouterLink>
+      </div>
       <MonthSwitcher v-model="month" />
     </div>
 

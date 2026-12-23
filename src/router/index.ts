@@ -4,6 +4,8 @@ import { isChunkLoadError, recoverFromChunkError } from '@/lib/chunk-recovery'
 import { localDb } from '@/lib/offline-db'
 import { syncOffline } from '@/lib/offline'
 import { useSessionStore } from '@/stores/session'
+import GamePlayView from '@/views/GamePlayView.vue'
+import GamesView from '@/views/GamesView.vue'
 import LedgerView from '@/views/LedgerView.vue'
 import OverviewView from '@/views/OverviewView.vue'
 import SettingsView from '@/views/SettingsView.vue'
@@ -20,6 +22,18 @@ const routes: RouteRecordRaw[] = [
     path: '/unlock',
     name: 'unlock',
     component: UnlockView,
+    meta: { public: true },
+  },
+  {
+    path: '/games',
+    name: 'games',
+    component: GamesView,
+    meta: { public: true },
+  },
+  {
+    path: '/games/:slug',
+    name: 'game-play',
+    component: GamePlayView,
     meta: { public: true },
   },
   {
@@ -69,6 +83,11 @@ export const router = createRouter({
 
 /** 路由放行前检查会话，未登录时转到访问密钥页。 */
 router.beforeEach(async (to) => {
+  // 小游戏大厅与游玩页完全公开，无需阻塞等待服务端会话校验。
+  if (to.meta.public && to.name !== 'unlock') {
+    return true
+  }
+
   const session = useSessionStore()
 
   if (session.status === 'unknown') {

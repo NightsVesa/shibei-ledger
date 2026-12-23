@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /** 访问密钥登录页，展示会话状态与数据存储说明。 */
-import { LoaderCircle } from '@lucide/vue'
+import { Gamepad2, LoaderCircle } from '@lucide/vue'
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppMark from '@/components/AppMark.vue'
 import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
@@ -133,6 +133,16 @@ async function submit(): Promise<void> {
         >
           欢迎光临
         </p>
+
+        <div class="pt-3 text-center">
+          <RouterLink
+            :to="{ name: 'games' }"
+            class="machine inline-flex items-center gap-1.5 underline decoration-rule decoration-1 underline-offset-4 transition-colors hover:text-ink"
+          >
+            <Gamepad2 :size="13" :stroke-width="1.8" aria-hidden="true" />
+            <span>摸鱼一下 · 小游戏中心</span>
+          </RouterLink>
+        </div>
       </ReceiptPaper>
     </div>
   </div>
