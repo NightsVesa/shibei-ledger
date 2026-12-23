@@ -305,3 +305,102 @@ test('成员快照、离线多视角汇总、改名和队列归属一致', async
   expect((await localDb.members.get('1'))?.name).toBe('TA')
   expect(vi.mocked(api.post).mock.calls.map(([, body]) => (body as TransactionDto).memberId)).toEqual(['0', '1', null])
 })
+
+test('离线快照中的跨月部分退款与全额退款正确计算净支出、余额、预算与退款日双展示', async () => {
+  await localDb.accounts.put({ ...account, id: 'bank', name: '银行卡', initialBalanceCents: 50000, balanceCents: 50000 })
+  await localDb.resources.put({
+    key: 'offline-budgets:2026-04',
+    at: 0,
+    value: {
+      month: '2026-04',
+      overall: { id: 'b-all', periodMonth: '2026-04-01', categoryId: null, categoryName: null, categoryIcon: null, amountCents: 50000, spentCents: 0, remainingCents: 50000, txnCount: 0 },
+      categories: [],
+    },
+  })
+
+  const partialOrder: TransactionDto = {
+    id: 'txn-partial',
+    memberId: '0',
+    memberName: '我',
+    kind: 'expense',
+    amountCents: 30000,
+    refundedCents: 10000,
+    refunds: [
+      {
+        id: 'rf-1',
+        transactionId: 'txn-partial',
+        amountCents: 10000,
+        occurredOn: '2026-05-02',
+        accountId: 'bank',
+        accountName: '银行卡',
+        note: '退差价',
+        createdAt: '2026-05-02T08:00:00.000Z',
+      },
+    ],
+    occurredOn: '2026-04-28',
+    note: '运动鞋',
+    categoryId: 'food',
+    categoryName: '餐饮',
+    parentCategoryId: null,
+    parentCategoryName: null,
+    categoryIcon: 'Utensils',
+    accountId: 'account',
+    accountName: '现金',
+    toAccountId: null,
+    toAccountName: null,
+    recurringRuleId: null,
+    createdAt: '2026-04-28T10:00:00.000Z',
+  }
+
+  const fullOrder: TransactionDto = {
+    ...partialOrder,
+    id: 'txn-full',
+    amountCents: 15000,
+    refundedCents: 15000,
+    refunds: [
+      {
+        id: 'rf-2',
+        transactionId: 'txn-full',
+        amountCents: 15000,
+        occurredOn: '2026-05-03',
+        accountId: 'account',
+        accountName: '现金',
+        note: '整单退货',
+        createdAt: '2026-05-03T08:00:00.000Z',
+      },
+    ],
+    occurredOn: '2026-04-29',
+    note: '外套',
+  }
+
+  await localDb.transactions.bulkPut([partialOrder, fullOrder])
+
+  // 4月统计：partialOrder 净支出 20000，fullOrder 全退净支出 0 不计入有效支出笔数
+  const aprilStats = (await localQueries.stats('2026-04', 6))!
+  expect(aprilStats.totals.expenseCents).toBe(20000)
+  expect(aprilStats.counts.expense).toBe(1)
+  expect(aprilStats.largestExpenseCents).toBe(20000)
+  expect(aprilStats.expenseByCategory).toMatchObject([{ categoryId: 'food', amountCents: 20000, count: 1 }])
+
+  // 4月预算按净支出计算
+  const aprilBudgets = (await localQueries.budgets('2026-04'))!
+  expect(aprilBudgets.overall).toMatchObject({ spentCents: 20000, remainingCents: 30000, txnCount: 1 })
+
+  // 账户余额：现金 10000 - 30000 - 15000 + 15000 = -20000；银行卡 50000 + 10000 = 60000
+  const accountsRes = (await localQueries.accounts())!
+  expect(accountsRes.accounts.find((a) => a.id === 'account')).toMatchObject({ balanceCents: -20000, transactionCount: 3 })
+  expect(accountsRes.accounts.find((a) => a.id === 'bank')).toMatchObject({ balanceCents: 60000, transactionCount: 1 })
+
+  // 5月流水：虽无新支出，但退款日双展示 5/03 与 5/02，当日收支合计均为 0
+  const mayList = (await localQueries.transactions({ month: '2026-05' }))!
+  expect(mayList.totals.expenseCents).toBe(0)
+  expect(mayList.totals.incomeCents).toBe(0)
+  expect(mayList.days.map((d) => d.date)).toEqual(['2026-05-03', '2026-05-02'])
+  expect(mayList.days[0]!.refundItems).toMatchObject([{ id: 'rf-2', amountCents: 15000, transactionOccurredOn: '2026-04-29' }])
+  expect(mayList.days[1]!.refundItems).toMatchObject([{ id: 'rf-1', amountCents: 10000, accountName: '银行卡', transactionOccurredOn: '2026-04-28' }])
+
+  // 离线单笔回读与修改保护
+  expect((await localQueries.transaction('txn-partial'))?.refundedCents).toBe(10000)
+  await expect(queueTransaction('PATCH', { kind: 'income' }, 'txn-partial')).rejects.toThrow('已有退款记录的支出不能更改类型')
+  await expect(queueTransaction('PATCH', { amountCents: 9999 }, 'txn-partial')).rejects.toThrow('支出金额不能小于已退款总额')
+})

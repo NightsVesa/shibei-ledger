@@ -1,7 +1,7 @@
 /** 数据访问层，集中管理接口路径与请求参数。 */
 import { api, apiFetch } from '@/lib/api'
 import { localDb } from '@/lib/offline-db'
-import { localQueries, onlineMutation, queueTransaction } from '@/lib/offline'
+import { localQueries, onlineMutation, queueTransaction, syncOffline } from '@/lib/offline'
 import type {
   AiProtocol,
   LedgerScope,
@@ -29,7 +29,9 @@ import type {
   SubscriptionsResponse,
   SummaryResponse,
   ThemeCatalogResponse,
+  TransactionDto,
   TransactionListResponse,
+  TransactionRefundDto,
 } from '@shared/contracts'
 
 export interface TransactionInput {
@@ -40,6 +42,13 @@ export interface TransactionInput {
   categoryId?: string | null
   accountId?: string | null
   toAccountId?: string | null
+  note?: string
+}
+
+export interface TransactionRefundInput {
+  amountCents: number
+  occurredOn: string
+  accountId?: string | null
   note?: string
 }
 
@@ -245,6 +254,40 @@ export const queries = {
     queueTransaction('PATCH', input, id),
 
   deleteTransaction: async (id: string) => { await queueTransaction('DELETE', undefined, id); return { ok: true as const } },
+
+  transaction: (id: string) =>
+    localQueries.transaction(id).then((local) =>
+      local ?? api.get<{ transaction: TransactionDto }>(`/api/transactions/${id}`).then((res) => res.transaction),
+    ),
+
+  createRefund: async (transactionId: string, input: TransactionRefundInput) => {
+    if (await localDb.outbox.where('id').equals(transactionId).count() > 0) await syncOffline()
+    return onlineMutation(
+      api.post<{ refund: TransactionRefundDto; transaction: TransactionDto }>(
+        `/api/transactions/${transactionId}/refunds`,
+        clean(input),
+      ),
+    )
+  },
+
+  updateRefund: async (transactionId: string, refundId: string, input: Partial<TransactionRefundInput>) => {
+    if (await localDb.outbox.where('id').equals(transactionId).count() > 0) await syncOffline()
+    return onlineMutation(
+      api.patch<{ refund: TransactionRefundDto; transaction: TransactionDto }>(
+        `/api/transactions/${transactionId}/refunds/${refundId}`,
+        clean(input),
+      ),
+    )
+  },
+
+  deleteRefund: async (transactionId: string, refundId: string) => {
+    if (await localDb.outbox.where('id').equals(transactionId).count() > 0) await syncOffline()
+    return onlineMutation(
+      api.delete<{ ok: true; transaction: TransactionDto | null }>(
+        `/api/transactions/${transactionId}/refunds/${refundId}`,
+      ),
+    )
+  },
 
   createAccount: (input: AccountInput) =>
     onlineMutation(api.post<{ account: AccountDto }>('/api/accounts', clean(input))),

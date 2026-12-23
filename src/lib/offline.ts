@@ -1,9 +1,10 @@
 /** 本机优先的账目仓库。出站队列持久化后才向界面报告保存成功。 */
 import { ref } from 'vue'
 import type {
-  AccountDto, CategoryDto, AccountsResponse, BudgetsResponse, CategoriesResponse, DayGroupDto,
+  AccountDto, CategoryDto, AccountsResponse, BudgetsResponse, CategoriesResponse, DayGroupDto, DayRefundDto,
   MemberDto, MembersResponse, MonthTotalsDto, SummaryResponse, TransactionDto, TransactionListResponse,
 } from '@shared/contracts'
+import { netAmountCentsOf, refundedCentsOf } from '@shared/refunds'
 import { buildStats } from '@shared/stats'
 import { monthRange } from '@shared/period'
 import { api, ApiError } from './api'
@@ -47,8 +48,17 @@ export async function offlineData(): Promise<LocalData | null> {
 function decorate(item: TransactionDto, accounts: LocalData['accounts'], categories: LocalData['categories'], members: MemberDto[]): TransactionDto {
   const category = categories.find((row) => row.id === item.categoryId)
   const parent = categories.find((row) => row.id === category?.parentId)
+  const refunds = (item.refunds ?? []).map((refund) => ({
+    ...refund,
+    accountName: accounts.find((row) => row.id === refund.accountId)?.name ?? refund.accountName ?? null,
+  }))
+  const refundedCents = item.kind === 'expense'
+    ? refundedCentsOf({ kind: item.kind, amountCents: item.amountCents, refundedCents: item.refundedCents, refunds })
+    : 0
   return {
     ...item, memberName: members.find((m) => m.id === item.memberId)?.name ?? null,
+    refundedCents,
+    refunds,
     categoryName: category?.name ?? null,
     parentCategoryId: parent?.id ?? null, parentCategoryName: parent?.name ?? null,
     categoryIcon: parent?.icon ?? category?.icon ?? null,
@@ -58,7 +68,7 @@ function decorate(item: TransactionDto, accounts: LocalData['accounts'], categor
 }
 
 function totals(items: TransactionDto[]): MonthTotalsDto {
-  const expenseCents = items.reduce((sum, row) => sum + (row.kind === 'expense' ? row.amountCents : 0), 0)
+  const expenseCents = items.reduce((sum, row) => sum + (row.kind === 'expense' ? netAmountCentsOf(row) : 0), 0)
   const incomeCents = items.reduce((sum, row) => sum + (row.kind === 'income' ? row.amountCents : 0), 0)
   return { expenseCents, incomeCents, balanceCents: incomeCents - expenseCents, count: items.length }
 }
@@ -68,14 +78,22 @@ function matchesOwner(row: TransactionDto, owner = 'all') {
 }
 
 function scopedStats(data: LocalData, month: string, months: number, owner: string) {
-  return buildStats(data.transactions.filter((row) => matchesOwner(row, owner)).map((row) => ({
-    memberId: row.memberId, memberName: row.memberName,
-    month: row.occurredOn.slice(0, 7), date: row.occurredOn, kind: row.kind,
-    categoryId: row.parentCategoryId ?? row.categoryId,
-    categoryName: row.parentCategoryName ?? row.categoryName, categoryIcon: row.categoryIcon,
-    amountCents: row.amountCents, count: 1, maximumCents: row.amountCents,
-    smallCents: row.kind === 'expense' && row.amountCents <= 2000 ? row.amountCents : 0,
-  })), month, months, data.today, { includeOwnerBreakdown: owner === 'all' && data.members.length > 0, members: data.members })
+  const groups = data.transactions.filter((row) => matchesOwner(row, owner)).flatMap((row) => {
+    const effectiveCents = netAmountCentsOf(row)
+    if (row.kind === 'expense' && effectiveCents === 0) return []
+    return [{
+      memberId: row.memberId, memberName: row.memberName,
+      month: row.occurredOn.slice(0, 7), date: row.occurredOn, kind: row.kind,
+      categoryId: row.parentCategoryId ?? row.categoryId,
+      categoryName: row.parentCategoryName ?? row.categoryName, categoryIcon: row.categoryIcon,
+      amountCents: effectiveCents, count: 1, maximumCents: effectiveCents,
+      smallCents: row.kind === 'expense' && effectiveCents <= 2000 ? effectiveCents : 0,
+    }]
+  })
+  return buildStats(groups, month, months, data.today, {
+    includeOwnerBreakdown: owner === 'all' && data.members.length > 0,
+    members: data.members,
+  })
 }
 
 export const localQueries = {
@@ -103,6 +121,12 @@ export const localQueries = {
           balanceCents += item.kind === 'income' ? item.amountCents : -item.amountCents
         } else if (item.toAccountId === account.id) transactionCount += 1
         if (item.kind === 'transfer' && item.toAccountId === account.id) balanceCents += item.amountCents
+        for (const refund of item.refunds ?? []) {
+          if (refund.accountId === account.id) {
+            transactionCount += 1
+            balanceCents += refund.amountCents
+          }
+        }
       }
       return { ...account, balanceCents, transactionCount }
     })
@@ -133,6 +157,11 @@ export const localQueries = {
       averageDailyExpenseCents: stats.averageDailyExpenseCents,
       recent: data.transactions.filter((row) => row.occurredOn.startsWith(month) && matchesOwner(row, owner)).slice(0, recent) }
   },
+  async transaction(id: string): Promise<TransactionDto | null> {
+    const data = await offlineData()
+    if (!data) return null
+    return data.transactions.find((row) => row.id === id) ?? null
+  },
   async transactions(params: { owner?: string; month?: string; from?: string; to?: string; categoryId?: string; accountId?: string; limit?: number }): Promise<TransactionListResponse | null> {
     const data = await offlineData()
     if (!data) return null
@@ -142,19 +171,59 @@ export const localQueries = {
       && (!params.accountId || row.accountId === params.accountId || row.toAccountId === params.accountId))
     const limit = params.limit ?? 500
     const items = all.slice(0, limit)
-    const days: DayGroupDto[] = []
-    for (const item of items) {
-      let group = days.at(-1)
-      if (group?.date !== item.occurredOn) {
-        group = { date: item.occurredOn, expenseCents: 0, incomeCents: 0, items: [], partial: false }
-        days.push(group)
+    const byDate = new Map<string, DayGroupDto>()
+    function groupFor(date: string): DayGroupDto {
+      let group = byDate.get(date)
+      if (!group) {
+        group = { date, expenseCents: 0, incomeCents: 0, items: [], refundItems: [], partial: false }
+        byDate.set(date, group)
       }
-      group!.items.push(item)
-      if (item.kind === 'expense') group!.expenseCents += item.amountCents
-      if (item.kind === 'income') group!.incomeCents += item.amountCents
+      return group
+    }
+    for (const item of items) {
+      const group = groupFor(item.occurredOn)
+      group.items.push(item)
+      if (item.kind === 'expense') group.expenseCents += netAmountCentsOf(item)
+      if (item.kind === 'income') group.incomeCents += item.amountCents
+    }
+    const dayRefunds: DayRefundDto[] = []
+    for (const txn of data.transactions) {
+      if (txn.kind !== 'expense' || !matchesOwner(txn, params.owner)) continue
+      if (params.categoryId && txn.categoryId !== params.categoryId && txn.parentCategoryId !== params.categoryId) continue
+      for (const refund of txn.refunds ?? []) {
+        if (refund.occurredOn < from || refund.occurredOn > to) continue
+        if (params.accountId && refund.accountId !== params.accountId) continue
+        dayRefunds.push({
+          ...refund,
+          transactionOccurredOn: txn.occurredOn,
+          transactionAmountCents: txn.amountCents,
+          transactionKind: 'expense',
+          memberId: txn.memberId,
+          memberName: txn.memberName,
+          categoryId: txn.categoryId,
+          categoryName: txn.categoryName,
+          parentCategoryId: txn.parentCategoryId,
+          parentCategoryName: txn.parentCategoryName,
+          categoryIcon: txn.categoryIcon,
+          transactionNote: txn.note,
+        })
+      }
+    }
+    dayRefunds.sort((a, b) =>
+      b.occurredOn.localeCompare(a.occurredOn)
+      || b.createdAt.localeCompare(a.createdAt)
+      || b.id.localeCompare(a.id),
+    )
+    for (const refund of dayRefunds) {
+      groupFor(refund.occurredOn).refundItems!.push(refund)
     }
     const hasMore = all.length > items.length
-    if (hasMore && days.length) days.at(-1)!.partial = true
+    const lastTxnDate = items.at(-1)?.occurredOn
+    if (hasMore && lastTxnDate) {
+      const lastGroup = byDate.get(lastTxnDate)
+      if (lastGroup) lastGroup.partial = true
+    }
+    const days = [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date))
     return { from, to, limit, hasMore, totalCount: all.length, totals: totals(items), days }
   },
   async budgets(month: string): Promise<BudgetsResponse | null> {
@@ -163,7 +232,8 @@ export const localQueries = {
     if (!cached || !data) return null
     const refresh = (budget: BudgetsResponse['categories'][number]) => {
       const items = data.transactions.filter((row) => row.kind === 'expense' && row.occurredOn.startsWith(month)
-        && (!budget.categoryId || row.categoryId === budget.categoryId || row.parentCategoryId === budget.categoryId))
+        && (!budget.categoryId || row.categoryId === budget.categoryId || row.parentCategoryId === budget.categoryId)
+        && netAmountCentsOf(row) > 0)
       const spentCents = totals(items).expenseCents
       return { ...budget, spentCents, remainingCents: budget.amountCents - spentCents, txnCount: items.length }
     }
@@ -182,11 +252,27 @@ export async function queueTransaction(method: PendingChange['method'], input?: 
       const existing = data.transactions.find((row) => row.id === id)
       if (method !== 'POST' && !existing) throw new ApiError(404, '找不到这笔账目。')
       const mergedKind = input?.kind ?? existing?.kind ?? 'expense'
+      const existingRefunded = existing ? refundedCentsOf(existing) : 0
+      if (method === 'PATCH' && existing && existingRefunded > 0) {
+        if (mergedKind !== 'expense') {
+          throw new ApiError(400, '已有退款记录的支出不能更改类型，请先删除退款记录', 'has_refunds')
+        }
+        const nextAmount = input?.amountCents ?? existing.amountCents
+        if (nextAmount < existingRefunded) {
+          throw new ApiError(
+            400,
+            `支出金额不能小于已退款总额（¥${(existingRefunded / 100).toFixed(2)}）`,
+            'refund_exceeds_amount',
+          )
+        }
+      }
       result = decorate({
         id, amountCents: 0, occurredOn: data.today, note: '',
         categoryName: null, parentCategoryId: null, parentCategoryName: null,
         categoryIcon: null, accountId: null, accountName: null, toAccountName: null,
         memberName: null,
+        refundedCents: existing?.refundedCents ?? 0,
+        refunds: existing?.refunds ?? [],
         recurringRuleId: null, createdAt: new Date().toISOString(), ...existing, ...input,
         kind: mergedKind,
         categoryId: mergedKind === 'transfer' ? null
