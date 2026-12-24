@@ -255,12 +255,13 @@
     maxPuckSpeed = 0;
     p1.bigTimer = 0; p1.wideGoalTimer = 0;
     p2.bigTimer = 0; p2.wideGoalTimer = 0;
-    p1.r = BASE_MALLET_R; p2.r = BASE_MALLET_R;
     activePowerup = null;
     powerupCooldown = 6;
     dom.modal.classList.add('hidden');
-    resetPositions('center');
     syncTopBarUI();
+    // 单人模式会显示额外的难度栏，按切换后的实际可用空间设置球场和发球点。
+    resize();
+    resetPositions('center');
 
     pauseTimer = 1.1;
     audio.playCountdown(true);
@@ -1067,7 +1068,6 @@
   window.addEventListener('resize', resize);
 
   // Boot
-  resize();
   startMatch();
   kit.postBridge(GAME_ID, 'ready', { mode: isTwoPlayer ? 'duel-local' : 'solo' });
 })(window);

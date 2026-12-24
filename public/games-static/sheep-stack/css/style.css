@@ -100,6 +100,13 @@ body {
   transform: translateY(1.5px);
 }
 
+@media (max-width: 359px) {
+  .top-hud { padding-inline: 8px; }
+  .hud-left, .hud-right { gap: 4px; }
+  .pill-badge, .pill-btn { padding-inline: 6px; white-space: nowrap; }
+  .pill-badge { font-size: 12px; }
+}
+
 /* ===== Seed Banner ===== */
 .seed-banner {
   margin: 0 12px 4px;
@@ -176,9 +183,19 @@ body {
 }
 
 .card-tile.blocked {
-  filter: brightness(0.56) saturate(0.62);
+  background: #b0c5a3;
+  border-color: #627a57;
   cursor: default;
-  box-shadow: 0 4px 0 #4d6b35, 0 5px 6px rgba(15, 35, 8, 0.24);
+  box-shadow: 0 4px 0 #4d6b35;
+}
+
+.card-tile.blocked::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgba(31, 53, 42, 0.45);
+  pointer-events: none;
 }
 
 /* 飞入卡槽的弧线动效克隆牌 */

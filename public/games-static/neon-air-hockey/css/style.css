@@ -54,6 +54,7 @@ body {
 .mode-pill,
 .sub-pill,
 .icon-btn {
+  min-height: 32px;
   border: 1px solid rgba(148, 163, 184, 0.3);
   background: rgba(30, 41, 59, 0.72);
   color: #cbd5e1;
@@ -70,7 +71,7 @@ body {
 }
 
 .mode-pill.active {
-  background: linear-gradient(90deg, #f43f5e, #0ea5e9);
+  background: linear-gradient(115deg, #ae3261, #155ca1);
   border-color: rgba(255, 255, 255, 0.5);
   color: #fff;
   box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
@@ -90,13 +91,20 @@ body {
 }
 
 .icon-btn {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   font-size: 13px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+@media (max-width: 475px) {
+  .top-bar { padding: 6px 8px; }
+  .mode-pill { padding-inline: 7px; }
+  #ai-level-group { order: 1; width: 100%; }
+  #ai-level-group .sub-pill { flex: 1; font-size: 12px; }
 }
 
 /* ===== Rink Stage ===== */

@@ -131,6 +131,7 @@ body {
 }
 
 .icon-btn {
+  flex-shrink: 0;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -138,6 +139,16 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+@media (max-width: 369px) {
+  .top-hud { gap: 4px; padding-inline: 7px; }
+  .hud-left, .hud-right { gap: 4px; }
+  .score-card { min-width: 43px; padding-inline: 3px; }
+  .score-num { font-size: 13px; }
+  .pill-btn { padding-inline: 6px; }
+  .next-pill { padding-inline: 4px; gap: 2px; }
+  #next-preview { width: 24px; height: 24px; }
 }
 
 /* ===== Seed PK Banner ===== */
@@ -284,10 +295,10 @@ body {
   cursor: not-allowed;
 }
 
-.booster-amber { background: linear-gradient(180deg, #fb923c, #ea580c); }
-.booster-mint { background: linear-gradient(180deg, #34d399, #059669); }
-.booster-rose { background: linear-gradient(180deg, #fb7185, #e11d48); }
-.booster-violet { background: linear-gradient(180deg, #a78bfa, #7c3aed); }
+.booster-amber { background: linear-gradient(180deg, #f08c30, #b64309); }
+.booster-mint { background: linear-gradient(180deg, #18b78b, #046c53); }
+.booster-rose { background: linear-gradient(180deg, #fa7181, #b51243); }
+.booster-violet { background: linear-gradient(180deg, #9870ed, #5c2abb); }
 
 .booster-ico {
   font-size: 17px;
@@ -295,7 +306,7 @@ body {
 }
 
 .booster-txt {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.1;
 }
 
