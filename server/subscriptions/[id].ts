@@ -29,15 +29,13 @@ export default route({
       throw new ApiError(404, '这条订阅已经不存在了', 'subscription_not_found')
     }
 
-    if (input.memberId !== undefined && input.memberId !== null) {
-      await checkedMemberId(input.memberId)
-    }
-    if (input.categoryId !== undefined) {
-      await assertExpenseCategory(input.categoryId)
-    }
-    if (input.accountId !== undefined) {
-      await assertAccountExists(input.accountId)
-    }
+    await Promise.all([
+      input.memberId !== undefined && input.memberId !== null
+        ? checkedMemberId(input.memberId)
+        : Promise.resolve(null),
+      input.categoryId !== undefined ? assertExpenseCategory(input.categoryId) : Promise.resolve(),
+      input.accountId !== undefined ? assertAccountExists(input.accountId) : Promise.resolve(),
+    ])
 
     const nextStatus = input.status ?? existing.status
     const nextTrialEndsOn =

@@ -43,6 +43,17 @@ const listColumns = {
   recurringRuleId: transactions.recurringRuleId,
 }
 
+function baseDetailQuery() {
+  return db()
+    .select(listColumns)
+    .from(transactions)
+    .leftJoin(members, eq(transactions.memberId, members.id))
+    .leftJoin(categories, eq(transactions.categoryId, categories.id))
+    .leftJoin(parentCategory, eq(categories.parentId, parentCategory.id))
+    .leftJoin(accounts, eq(transactions.accountId, accounts.id))
+    .leftJoin(toAccount, eq(transactions.toAccountId, toAccount.id))
+}
+
 function baseQuery() {
   return db()
     .select({
@@ -58,7 +69,7 @@ function baseQuery() {
     .leftJoin(toAccount, eq(transactions.toAccountId, toAccount.id))
 }
 
-type TransactionRow = Awaited<ReturnType<typeof baseQuery>>[number]
+type TransactionRow = Awaited<ReturnType<typeof baseDetailQuery>>[number]
 
 function toDto(row: TransactionRow): TransactionDto {
   return {
@@ -292,17 +303,19 @@ export async function loadRefundedTotal(transactionId: string): Promise<number> 
   return toCents(row?.total ?? 0)
 }
 
-export async function loadTransaction(id: string): Promise<TransactionDto | null> {
-  const rows = await baseQuery().where(eq(transactions.id, id)).limit(1)
+export async function loadTransaction(id: string, includeRefunds = true): Promise<TransactionDto | null> {
+  const rows = await baseDetailQuery().where(eq(transactions.id, id)).limit(1)
   const row = rows[0]
   if (!row) return null
-  const [dto] = await attachRefunds([toDto(row)])
-  return dto ?? null
+  const dto = toDto(row)
+  if (!includeRefunds || dto.kind !== 'expense') return dto
+  const [withRefunds] = await attachRefunds([dto])
+  return withRefunds ?? null
 }
 
-/** UUID 游标分页，不因新增/删除导致 offset 位移而跳过记录。 */
+/** UUID 游标分页，不因新增/删除导致 offset 位移而跳过记录；不执行 count(*) over ()，避免 O(N^2) 全表扫描。 */
 export async function loadOfflinePage(after?: string) {
-  const rows = await baseQuery().where(after ? gt(transactions.id, after) : undefined)
+  const rows = await baseDetailQuery().where(after ? gt(transactions.id, after) : undefined)
     .orderBy(asc(transactions.id)).limit(1001)
   const items = await attachRefunds(rows.slice(0, 1000).map(toDto))
   return { items, next: rows.length > 1000 ? items.at(-1)!.id : null }

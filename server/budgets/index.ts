@@ -25,18 +25,23 @@ async function queryBudgets(month: string, onlyId?: string): Promise<BudgetDto[]
   const periodMonth = monthStart(month)
 
   const rows = (await sql()`
-    with refund_totals as (
-      select transaction_id, sum(amount_cents) as refunded_cents
-      from transaction_refunds
-      group by transaction_id
+    with scoped as (
+      select t.id, t.category_id, t.amount_cents
+      from transactions t
+      where t.kind = 'expense' and t.occurred_on >= ${from} and t.occurred_on <= ${to}
+    ),
+    refund_totals as (
+      select r.transaction_id, sum(r.amount_cents) as refunded_cents
+      from transaction_refunds r
+      where r.transaction_id in (select id from scoped)
+      group by r.transaction_id
     ),
     effective_expenses as (
       select
         t.category_id,
         greatest(0, t.amount_cents - coalesce(rf.refunded_cents, 0)) as net_cents
-      from transactions t
+      from scoped t
       left join refund_totals rf on rf.transaction_id = t.id
-      where t.kind = 'expense' and t.occurred_on >= ${from} and t.occurred_on <= ${to}
     ),
     spent as (
       select

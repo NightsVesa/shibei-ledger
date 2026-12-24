@@ -74,16 +74,24 @@ export interface ApiRoute {
 }
 
 export function resolveApiRoute(url: string): ApiRoute | null {
-  const pathname = url.split('?')[0] ?? ''
-  if (!/^\/api(?:\/|$)/.test(pathname)) return null
+  const qIdx = url.indexOf('?')
+  const pathname = qIdx < 0 ? url : url.slice(0, qIdx)
+  if (pathname !== '/api' && !pathname.startsWith('/api/')) return null
 
-  let segments: string[]
+  const rest = pathname.slice(4)
+  const rawParts = rest.split('/')
+  const segments: string[] = []
   try {
-    segments = pathname.slice(4).split('/').filter(Boolean).map(decodeURIComponent)
+    for (let i = 0; i < rawParts.length; i += 1) {
+      const raw = rawParts[i]!
+      if (!raw) continue
+      const part = raw.includes('%') ? decodeURIComponent(raw) : raw
+      if (part.startsWith('_') || part === '.' || part === '..' || part.includes('/') || part.includes('\\')) {
+        return null
+      }
+      segments.push(part)
+    }
   } catch {
-    return null
-  }
-  if (segments.some((part) => part.startsWith('_') || part === '.' || part === '..' || /[/\\]/.test(part))) {
     return null
   }
 
@@ -111,11 +119,18 @@ export function resolveApiRoute(url: string): ApiRoute | null {
 /** 重复查询参数保留为数组，使请求校验与平台 helpers 的行为一致。 */
 export function parseApiQuery(url: string): Record<string, string | string[]> {
   const search = url.indexOf('?')
-  const params = new URLSearchParams(search < 0 ? '' : url.slice(search + 1))
   const query: Record<string, string | string[]> = Object.create(null)
-  for (const key of new Set(params.keys())) {
-    const values = params.getAll(key)
-    query[key] = values.length > 1 ? values : values[0]!
+  if (search < 0 || search === url.length - 1) return query
+  const params = new URLSearchParams(url.slice(search + 1))
+  for (const [key, value] of params) {
+    const existing = query[key]
+    if (existing === undefined) {
+      query[key] = value
+    } else if (Array.isArray(existing)) {
+      existing.push(value)
+    } else {
+      query[key] = [existing, value]
+    }
   }
   return query
 }

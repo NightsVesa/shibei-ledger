@@ -5,25 +5,53 @@ import type { RecurrenceFrequency, TransactionKind } from '../../shared/domain.t
 import { db } from './db.ts'
 import { previousDay } from './period.ts'
 
-const DAY_MS = 86_400_000
+const MONTH_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const
 
 /** 每次请求共享写入额度，未处理部分留待后续请求。 */
 const MAX_ROWS_PER_RUN = 800
 
 // 
-// 日期运算
+// 日期运算（纯整数格里高利历算法，零 Date 对象分配）
 // 
 
-/** 日期转换为 UTC 整数天数，仅用于不受运行时区影响的计算。 */
+function parseInt2(s: string, offset: number): number {
+  return (s.charCodeAt(offset) - 48) * 10 + (s.charCodeAt(offset + 1) - 48)
+}
+
+function parseInt4(s: string, offset: number): number {
+  return (
+    (s.charCodeAt(offset) - 48) * 1000 +
+    (s.charCodeAt(offset + 1) - 48) * 100 +
+    (s.charCodeAt(offset + 2) - 48) * 10 +
+    (s.charCodeAt(offset + 3) - 48)
+  )
+}
+
+/** 日期转换为与 Unix epoch 对齐的整数天数。 */
 function toOrdinal(dateKey: string): number {
-  const year = Number(dateKey.slice(0, 4))
-  const month = Number(dateKey.slice(5, 7))
-  const day = Number(dateKey.slice(8, 10))
-  return Math.round(Date.UTC(year, month - 1, day) / DAY_MS)
+  let y = parseInt4(dateKey, 0)
+  const m = parseInt2(dateKey, 5)
+  const d = parseInt2(dateKey, 8)
+  if (m <= 2) y -= 1
+  const era = Math.floor(y / 400)
+  const yoe = y - era * 400
+  const doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy
+  return era * 146097 + doe - 719468
 }
 
 function fromOrdinal(ordinal: number): string {
-  return new Date(ordinal * DAY_MS).toISOString().slice(0, 10)
+  const z = ordinal + 719468
+  const era = Math.floor(z / 146097)
+  const doe = z - era * 146097
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365)
+  let y = yoe + era * 400
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100))
+  const mp = Math.floor((5 * doy + 2) / 153)
+  const d = doy - Math.floor((153 * mp + 2) / 5) + 1
+  const m = mp + (mp < 10 ? 3 : -9)
+  if (m <= 2) y += 1
+  return `${y}-${m < 10 ? '0' : ''}${m}-${d < 10 ? '0' : ''}${d}`
 }
 
 /** 星期几，0 = 周日。1970-01-01 是周四，所以偏移 4。 */
@@ -32,12 +60,13 @@ function weekdayOf(ordinal: number): number {
 }
 
 function daysInMonth(year: number, month: number): number {
-  // 下个月的第 0 天 = 这个月的最后一天
-  return new Date(Date.UTC(year, month, 0)).getUTCDate()
+  if (month === 2 && (year & 3) === 0 && (year % 100 !== 0 || year % 400 === 0)) return 29
+  return MONTH_DAYS[month] ?? 30
 }
 
-function pad2(value: number): string {
-  return String(value).padStart(2, '0')
+function clampDate(year: number, month: number, day: number): string {
+  const d = Math.min(day, daysInMonth(year, month))
+  return `${year}-${month < 10 ? '0' : ''}${month}-${d < 10 ? '0' : ''}${d}`
 }
 
 export interface RecurringRuleShape {
@@ -59,22 +88,23 @@ export interface RecurringRuleShape {
   isActive: boolean
 }
 
-/** 从规则开始日期推算发生日，缺失日期取月末，避免逐月累加导致漂移。 */
-export function occurrences(rule: RecurringRuleShape, through: string): string[] {
-  
+/** 从规则开始日期推算发生日（支持下界 afterExclusive 实现 O(1) 跳跃），缺失日期取月末。 */
+export function occurrences(rule: RecurringRuleShape, through: string, afterExclusive?: string): string[] {
   // 发生日不得晚于结束日期，不依赖调用方限制。
   const limit = rule.endsOn != null && rule.endsOn < through ? rule.endsOn : through
 
   const end = toOrdinal(limit)
   const start = toOrdinal(rule.startsOn)
+  const minOrd = afterExclusive != null ? Math.max(start, toOrdinal(afterExclusive) + 1) : start
   const n = Math.max(1, rule.intervalCount)
   const out: string[] = []
 
-  if (end < start) return out
+  if (end < minOrd) return out
 
   switch (rule.frequency) {
     case 'daily': {
-      for (let ordinal = start; ordinal <= end; ordinal += n) out.push(fromOrdinal(ordinal))
+      const k = Math.max(0, Math.ceil((minOrd - start) / n))
+      for (let ordinal = start + k * n; ordinal <= end; ordinal += n) out.push(fromOrdinal(ordinal))
       break
     }
 
@@ -82,43 +112,55 @@ export function occurrences(rule: RecurringRuleShape, through: string): string[]
       // 周期从开始日期当天或之后的首个指定星期起算。
       const target = rule.dayOfWeek ?? weekdayOf(start)
       const anchor = start + ((target - weekdayOf(start) + 7) % 7)
-      for (let ordinal = anchor; ordinal <= end; ordinal += n * 7) out.push(fromOrdinal(ordinal))
+      const step = n * 7
+      const k = Math.max(0, Math.ceil((minOrd - anchor) / step))
+      for (let ordinal = anchor + k * step; ordinal <= end; ordinal += step) out.push(fromOrdinal(ordinal))
       break
     }
 
     case 'monthly': {
-      const day = rule.dayOfMonth ?? Number(rule.startsOn.slice(8, 10))
-      let year = Number(rule.startsOn.slice(0, 4))
-      let month = Number(rule.startsOn.slice(5, 7))
+      const day = rule.dayOfMonth ?? parseInt2(rule.startsOn, 8)
+      const startYear = parseInt4(rule.startsOn, 0)
+      const startMonth = parseInt2(rule.startsOn, 5)
+      let k = 0
+      if (afterExclusive != null && afterExclusive >= rule.startsOn) {
+        const afterYear = parseInt4(afterExclusive, 0)
+        const afterMonth = parseInt2(afterExclusive, 5)
+        const diffMonths = (afterYear - startYear) * 12 + (afterMonth - startMonth)
+        k = Math.max(0, Math.floor(diffMonths / n))
+      }
 
-      for (;;) {
+      for (; ; k += 1) {
+        const total = startYear * 12 + (startMonth - 1) + k * n
+        const year = Math.floor(total / 12)
+        const month = total - year * 12 + 1
         // 当月无指定日期时取月末，不改变后续月份的原定日期。
-        const clamped = `${year}-${pad2(month)}-${pad2(Math.min(day, daysInMonth(year, month)))}`
+        const clamped = clampDate(year, month, day)
         const ordinal = toOrdinal(clamped)
         if (ordinal > end) break
-        // 规则创建之前的月份不算：10 月 15 日建的「每月 1 号」，不应补出 10 月 1 日
-        if (ordinal >= start) out.push(clamped)
-
-        month += n
-        while (month > 12) {
-          month -= 12
-          year += 1
-        }
+        if (ordinal >= minOrd) out.push(clamped)
       }
       break
     }
 
     case 'yearly': {
-      const month = Number(rule.startsOn.slice(5, 7))
+      const month = parseInt2(rule.startsOn, 5)
       // 年度规则按 startsOn 的月日计算，忽略 dayOfMonth。
-      const day = Number(rule.startsOn.slice(8, 10))
+      const day = parseInt2(rule.startsOn, 8)
+      const startYear = parseInt4(rule.startsOn, 0)
+      let k = 0
+      if (afterExclusive != null && afterExclusive >= rule.startsOn) {
+        const afterYear = parseInt4(afterExclusive, 0)
+        k = Math.max(0, Math.floor((afterYear - startYear) / n))
+      }
 
-      for (let year = Number(rule.startsOn.slice(0, 4)); ; year += n) {
+      for (; ; k += 1) {
+        const year = startYear + k * n
         // 2 月 29 日的年度规则在平年落到 2 月 28 日
-        const clamped = `${year}-${pad2(month)}-${pad2(Math.min(day, daysInMonth(year, month)))}`
+        const clamped = clampDate(year, month, day)
         const ordinal = toOrdinal(clamped)
         if (ordinal > end) break
-        if (ordinal >= start) out.push(clamped)
+        if (ordinal >= minOrd) out.push(clamped)
       }
       break
     }
@@ -151,8 +193,7 @@ export function planFor(rule: RecurringRuleShape, today: string, capacity = MAX_
   if (rule.startsOn > ceiling) return null
   if (rule.lastGeneratedOn != null && rule.lastGeneratedOn >= ceiling) return null
 
-  const all = occurrences(rule, ceiling)
-  const fresh = rule.lastGeneratedOn != null ? all.filter((d) => d > rule.lastGeneratedOn!) : all
+  const fresh = occurrences(rule, ceiling, rule.lastGeneratedOn ?? undefined)
   const dates = capacity > 0 ? fresh.slice(0, capacity) : []
 
   // 无写入日期时保持原进度，避免将 undefined 写入数据库。
@@ -262,25 +303,28 @@ export async function runCatchUp(today: string): Promise<CatchUpResult> {
   let created = 0
 
   for (const plan of plans) {
-    for (const occurredOn of plan.dates) {
+    if (plan.dates.length > 0) {
+      // 合并为单条多行批量 INSERT，将最多 800 次语句缩减为每规则 1 次。
       statements.push(
         db()
           .insert(transactions)
-          .values({
-            memberId: plan.rule.memberId,
-            kind: plan.rule.kind,
-            amountCents: plan.rule.amountCents,
-            occurredOn,
-            categoryId: plan.rule.categoryId,
-            accountId: plan.rule.accountId,
-            toAccountId: plan.rule.toAccountId,
-            note: plan.rule.note,
-            recurringRuleId: plan.rule.id,
-          })
+          .values(
+            plan.dates.map((occurredOn) => ({
+              memberId: plan.rule.memberId,
+              kind: plan.rule.kind,
+              amountCents: plan.rule.amountCents,
+              occurredOn,
+              categoryId: plan.rule.categoryId,
+              accountId: plan.rule.accountId,
+              toAccountId: plan.rule.toAccountId,
+              note: plan.rule.note,
+              recurringRuleId: plan.rule.id,
+            })),
+          )
           // 唯一索引保证并发与重试不会重复写入。
           .onConflictDoNothing(),
       )
-      created += 1
+      created += plan.dates.length
     }
 
     // 流水与进度须在同一批次提交。
@@ -302,14 +346,68 @@ export async function runCatchUp(today: string): Promise<CatchUpResult> {
   return { rules: plans.length, created, pending }
 }
 
-/** 复用发生日算法计算下次日期，无后续日期时返回 null。 */
+/** O(1) 推算 today 之后的首次发生日，避免为多年旧规则枚举全部历史日期。 */
 export function nextOccurrenceAfter(rule: RecurringRuleShape, today: string): string | null {
-  if (rule.endsOn != null && rule.endsOn < today) return null
   if (!rule.isActive) return null
+  if (rule.endsOn != null && rule.endsOn <= today) return null
 
-  // 往前看一年多一点，足够覆盖最稀的频率（yearly）与闰年
-  const horizon = fromOrdinal(toOrdinal(today) + 400)
-  const limit = rule.endsOn != null && rule.endsOn < horizon ? rule.endsOn : horizon
+  const minOrd = Math.max(toOrdinal(rule.startsOn), toOrdinal(today) + 1)
+  const start = toOrdinal(rule.startsOn)
+  const n = Math.max(1, rule.intervalCount)
+  let next: string | null = null
 
-  return occurrences(rule, limit).find((date) => date > today) ?? null
+  switch (rule.frequency) {
+    case 'daily': {
+      const k = Math.max(0, Math.ceil((minOrd - start) / n))
+      next = fromOrdinal(start + k * n)
+      break
+    }
+    case 'weekly': {
+      const target = rule.dayOfWeek ?? weekdayOf(start)
+      const anchor = start + ((target - weekdayOf(start) + 7) % 7)
+      const step = n * 7
+      const k = Math.max(0, Math.ceil((minOrd - anchor) / step))
+      next = fromOrdinal(anchor + k * step)
+      break
+    }
+    case 'monthly': {
+      const day = rule.dayOfMonth ?? parseInt2(rule.startsOn, 8)
+      const startYear = parseInt4(rule.startsOn, 0)
+      const startMonth = parseInt2(rule.startsOn, 5)
+      const refDate = fromOrdinal(minOrd)
+      const refYear = parseInt4(refDate, 0)
+      const refMonth = parseInt2(refDate, 5)
+      let k = Math.max(0, Math.floor(((refYear - startYear) * 12 + (refMonth - startMonth)) / n))
+      for (; ; k += 1) {
+        const total = startYear * 12 + (startMonth - 1) + k * n
+        const year = Math.floor(total / 12)
+        const month = total - year * 12 + 1
+        const candidate = clampDate(year, month, day)
+        if (toOrdinal(candidate) >= minOrd) {
+          next = candidate
+          break
+        }
+      }
+      break
+    }
+    case 'yearly': {
+      const month = parseInt2(rule.startsOn, 5)
+      const day = parseInt2(rule.startsOn, 8)
+      const startYear = parseInt4(rule.startsOn, 0)
+      const refYear = parseInt4(fromOrdinal(minOrd), 0)
+      let k = Math.max(0, Math.floor((refYear - startYear) / n))
+      for (; ; k += 1) {
+        const candidate = clampDate(startYear + k * n, month, day)
+        if (toOrdinal(candidate) >= minOrd) {
+          next = candidate
+          break
+        }
+      }
+      break
+    }
+  }
+
+  if (next === null) return null
+  if (rule.endsOn != null && next > rule.endsOn) return null
+  return next
 }

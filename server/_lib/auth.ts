@@ -41,9 +41,22 @@ export async function verifyCronSecret(candidate: string): Promise<boolean> {
   return timingSafeEqual(digest(candidate), digest(secret))
 }
 
+const textEncoder = new TextEncoder()
+let cachedSecretStr: string | undefined
+let cachedSecretBytes: Uint8Array | undefined
+
 function secretKey(): Uint8Array {
-  return new TextEncoder().encode(sessionSecret())
+  const raw = sessionSecret()
+  if (raw !== cachedSecretStr || !cachedSecretBytes) {
+    cachedSecretStr = raw
+    cachedSecretBytes = textEncoder.encode(raw)
+  }
+  return cachedSecretBytes
 }
+
+const VERIFY_CACHE_TTL_MS = 30_000
+const VERIFY_CACHE_MAX = 16
+const verifiedTokens = new Map<string, { expiresAt: number; cachedAt: number }>()
 
 /** 签发会话 token */
 export async function issueSessionToken(): Promise<{ token: string; maxAge: number }> {
@@ -132,16 +145,36 @@ export function readSessionToken(req: ApiRequest): string | undefined {
 
 /**
  * 校验会话 token 并返回到期时间；任何失败一律返回 null，不区分原因。
+ * 进程内短 TTL 缓存已验证 token（按 secret + token 隔离，过期自动失效），跳过重复 SubtleCrypto 开销。
  */
 export async function verifySessionToken(token: string): Promise<Session | null> {
   try {
-    const { payload } = await jwtVerify(token, secretKey(), {
+    const keyBytes = secretKey()
+    const cacheKey = `${cachedSecretStr}\0${token}`
+    const now = Date.now()
+    const cached = verifiedTokens.get(cacheKey)
+    if (cached) {
+      if (now >= cached.cachedAt && now - cached.cachedAt < VERIFY_CACHE_TTL_MS && now < cached.expiresAt) {
+        return { expiresAt: cached.expiresAt }
+      }
+      verifiedTokens.delete(cacheKey)
+    }
+
+    const { payload } = await jwtVerify(token, keyBytes, {
       algorithms: ['HS256'],
       issuer: JWT_ISSUER,
       audience: JWT_AUDIENCE,
     })
     if (typeof payload.exp !== 'number') return null
-    return { expiresAt: payload.exp * 1000 }
+    const expiresAt = payload.exp * 1000
+    if (expiresAt > now) {
+      if (verifiedTokens.size >= VERIFY_CACHE_MAX) {
+        const oldestKey = verifiedTokens.keys().next().value
+        if (oldestKey !== undefined) verifiedTokens.delete(oldestKey)
+      }
+      verifiedTokens.set(cacheKey, { expiresAt, cachedAt: now })
+    }
+    return { expiresAt }
   } catch {
     return null
   }

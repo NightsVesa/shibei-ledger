@@ -133,8 +133,8 @@ export default route({
     // 客户端先持久化 UUID；成功响应丢失后重试仍返回原账目。
     if (!created && !input.id) throw new ApiError(500, '账目写入失败', 'insert_failed')
 
-    // 回读完整 DTO，供客户端直接使用。
-    const dto = await loadTransaction(created?.id ?? input.id!)
+    // 新建账目尚无退款记录，跳过多余的退款查询往返；幂等重放（!created）仍完整回读。
+    const dto = created ? await loadTransaction(created.id, false) : await loadTransaction(input.id!)
     if (!dto) throw new ApiError(500, '账目写入失败', 'insert_failed')
     json(res, created ? 201 : 200, { transaction: dto })
   },

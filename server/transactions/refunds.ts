@@ -11,15 +11,18 @@ export default route({
     const transactionId = pathId(req)
     const input = parseBody(req, transactionRefundCreateSchema)
 
-    const [parent] = await db()
-      .select({
-        id: transactions.id,
-        kind: transactions.kind,
-        amountCents: transactions.amountCents,
-        accountId: transactions.accountId,
-      })
-      .from(transactions)
-      .where(eq(transactions.id, transactionId))
+    const [[parent], alreadyRefunded] = await Promise.all([
+      db()
+        .select({
+          id: transactions.id,
+          kind: transactions.kind,
+          amountCents: transactions.amountCents,
+          accountId: transactions.accountId,
+        })
+        .from(transactions)
+        .where(eq(transactions.id, transactionId)),
+      loadRefundedTotal(transactionId),
+    ])
 
     if (!parent) {
       throw new ApiError(404, '原账目不存在或已被删除', 'transaction_not_found')
@@ -29,7 +32,6 @@ export default route({
       throw new ApiError(400, '只有支出账目才能发起退款', 'invalid_refund_target')
     }
 
-    const alreadyRefunded = await loadRefundedTotal(transactionId)
     const remaining = parent.amountCents - alreadyRefunded
     if (input.amountCents > remaining) {
       throw new ApiError(

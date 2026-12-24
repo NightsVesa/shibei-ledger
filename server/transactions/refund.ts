@@ -12,23 +12,25 @@ export default route({
     const refundId = pathRefundId(req)
     const input = parseBody(req, transactionRefundUpdateSchema)
 
-    const [existing] = await db()
-      .select({
-        id: transactionRefunds.id,
-        transactionId: transactionRefunds.transactionId,
-        amountCents: transactionRefunds.amountCents,
-      })
-      .from(transactionRefunds)
-      .where(and(eq(transactionRefunds.id, refundId), eq(transactionRefunds.transactionId, transactionId)))
+    const [[existing], [parent], alreadyRefunded] = await Promise.all([
+      db()
+        .select({
+          id: transactionRefunds.id,
+          transactionId: transactionRefunds.transactionId,
+          amountCents: transactionRefunds.amountCents,
+        })
+        .from(transactionRefunds)
+        .where(and(eq(transactionRefunds.id, refundId), eq(transactionRefunds.transactionId, transactionId))),
+      db()
+        .select({ id: transactions.id, kind: transactions.kind, amountCents: transactions.amountCents })
+        .from(transactions)
+        .where(eq(transactions.id, transactionId)),
+      input.amountCents !== undefined ? loadRefundedTotal(transactionId) : Promise.resolve(0),
+    ])
 
     if (!existing) {
       throw new ApiError(404, '退款记录不存在或已被删除', 'refund_not_found')
     }
-
-    const [parent] = await db()
-      .select({ id: transactions.id, kind: transactions.kind, amountCents: transactions.amountCents })
-      .from(transactions)
-      .where(eq(transactions.id, transactionId))
 
     if (!parent) {
       throw new ApiError(404, '原账目不存在或已被删除', 'transaction_not_found')
@@ -37,7 +39,6 @@ export default route({
     const patch: Partial<typeof transactionRefunds.$inferInsert> = { updatedAt: new Date() }
 
     if (input.amountCents !== undefined) {
-      const alreadyRefunded = await loadRefundedTotal(transactionId)
       const otherRefunded = Math.max(0, alreadyRefunded - existing.amountCents)
       const maxAllowed = Math.max(0, parent.amountCents - otherRefunded)
       if (input.amountCents > maxAllowed) {

@@ -1,6 +1,5 @@
 /** 两级分类树与分类新建。 */
 import type { CategoriesResponse, CategoryDto, CategoryNodeDto } from '../../shared/contracts.ts'
-import type { CategoryKind } from '../../shared/domain.ts'
 import { and, eq, isNull } from 'drizzle-orm'
 import { categories } from '../../db/schema.ts'
 import { db, isUniqueViolation, sql } from '../_lib/db.ts'
@@ -20,9 +19,12 @@ export async function loadAllCategories(includeArchived = false): Promise<Catego
   return rows.map(categoryDtoFrom)
 }
 
-/** 沿父级关系归入一级分类，兼容直接写库产生的额外层级。 */
+/** 沿父级关系归入一级分类（O(C) 单遍分组），兼容直接写库产生的额外层级。 */
 export function buildTree(all: CategoryDto[]): { expense: CategoryNodeDto[]; income: CategoryNodeDto[] } {
-  const byId = new Map(all.map((c) => [c.id, c]))
+  const byId = new Map<string, CategoryDto>()
+  for (let i = 0; i < all.length; i += 1) {
+    byId.set(all[i]!.id, all[i]!)
+  }
 
   function rootOf(category: CategoryDto): CategoryDto {
     let current = category
@@ -37,21 +39,40 @@ export function buildTree(all: CategoryDto[]): { expense: CategoryNodeDto[]; inc
     return current
   }
 
-  const build = (kind: CategoryKind): CategoryNodeDto[] =>
-    all
-      .filter((c) => c.kind === kind && c.parentId === null)
-      .map((root) => ({
-        id: root.id,
-        name: root.name,
-        icon: root.icon,
-        isSystem: root.isSystem,
-        defaultShared: root.defaultShared,
-        children: all
-          .filter((c) => c.parentId !== null && c.kind === kind && rootOf(c).id === root.id)
-          .map((child) => ({ id: child.id, name: child.name, isSystem: child.isSystem, defaultShared: child.defaultShared })),
-      }))
+  const childrenByRoot = new Map<string, CategoryNodeDto['children']>()
+  const expense: CategoryNodeDto[] = []
+  const income: CategoryNodeDto[] = []
 
-  return { expense: build('expense'), income: build('income') }
+  for (let i = 0; i < all.length; i += 1) {
+    const c = all[i]!
+    if (c.parentId === null) {
+      const children: CategoryNodeDto['children'] = []
+      childrenByRoot.set(c.id, children)
+      const node: CategoryNodeDto = {
+        id: c.id,
+        name: c.name,
+        icon: c.icon,
+        isSystem: c.isSystem,
+        defaultShared: c.defaultShared,
+        children,
+      }
+      if (c.kind === 'expense') expense.push(node)
+      else income.push(node)
+    }
+  }
+
+  for (let i = 0; i < all.length; i += 1) {
+    const c = all[i]!
+    if (c.parentId === null) continue
+    const root = rootOf(c)
+    if (root.kind !== c.kind) continue
+    const bucket = childrenByRoot.get(root.id)
+    if (bucket) {
+      bucket.push({ id: c.id, name: c.name, isSystem: c.isSystem, defaultShared: c.defaultShared })
+    }
+  }
+
+  return { expense, income }
 }
 
 export default route({

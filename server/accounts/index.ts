@@ -75,16 +75,18 @@ export default route({
   POST: async (req, res) => {
     const input = parseBody(req, accountCreateSchema)
 
-    // 新账户排在最后：比 max+10 而不是 count+1，删掉中间一个也不会导致重排
-    const [maxRow] = (await sql()`
-      select coalesce(max(sort_order), 0) as max_sort from accounts
-    `) as unknown as Array<{ max_sort: number }>
+    // 并行查询排序位与成员校验，减少 Neon HTTP 串行往返。
+    const [maxRows, memberId] = await Promise.all([
+      sql()`select coalesce(max(sort_order), 0) as max_sort from accounts` as unknown as Promise<Array<{ max_sort: number }>>,
+      checkedMemberId(input.memberId ?? null),
+    ])
+    const maxRow = maxRows[0]
 
     const [created] = await db()
       .insert(accounts)
       .values({
         ownerKind: input.ownerKind,
-        memberId: await checkedMemberId(input.memberId ?? null),
+        memberId,
         name: input.name,
         kind: input.kind,
         icon: input.icon,

@@ -129,8 +129,9 @@ export default route({
       })
       .returning({ id: recurringRules.id })
 
-    await catchUpAfterRuleSave(todayInAppZone())
-    json(res, 201, { rule: created ? await loadRecurringRule(created.id, todayInAppZone()) : null })
+    const today = todayInAppZone()
+    await catchUpAfterRuleSave(today)
+    json(res, 201, { rule: created ? await loadRecurringRule(created.id, today) : null })
   },
 })
 

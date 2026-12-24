@@ -25,10 +25,22 @@ export async function loadGroups(from: string, to: string, owner = 'all'): Promi
     ? q`${to}::date and t.member_id is null`
     : q`${to}::date and t.member_id = ${owner}::uuid`
   const rows = (await q`
-    with refund_totals as (
-      select transaction_id, sum(amount_cents) as refunded_cents
-      from transaction_refunds
-      group by transaction_id
+    with scoped as (
+      select
+        t.id,
+        t.occurred_on,
+        t.kind,
+        t.amount_cents,
+        t.category_id,
+        t.member_id
+      from transactions t
+      where t.occurred_on >= ${from} and t.occurred_on <= ${upperBound}
+    ),
+    refund_totals as (
+      select r.transaction_id, sum(r.amount_cents) as refunded_cents
+      from transaction_refunds r
+      where r.transaction_id in (select id from scoped where kind = 'expense')
+      group by r.transaction_id
     ),
     effective as (
       select
@@ -40,9 +52,8 @@ export async function loadGroups(from: string, to: string, owner = 'all'): Promi
           when t.kind = 'expense' then greatest(0, t.amount_cents - coalesce(rf.refunded_cents, 0))
           else t.amount_cents
         end as effective_cents
-      from transactions t
+      from scoped t
       left join refund_totals rf on rf.transaction_id = t.id
-      where t.occurred_on >= ${from} and t.occurred_on <= ${upperBound}
     )
     select
       to_char(e.occurred_on, 'YYYY-MM') as month,

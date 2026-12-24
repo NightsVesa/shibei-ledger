@@ -54,6 +54,15 @@ export default route({
       )
     }
 
+    const stamp = new Date().toISOString()
+
+    // CSV 仅需要流水表，跳过其余 7 张无关表的查询与映射开销。
+    if (query.format === 'csv') {
+      const transactions = await loadTransactionRows(range)
+      sendCsv(res, transactions, stamp)
+      return
+    }
+
     const [transactions, transactionRefunds, accounts, categories, budgets, recurringRules, subscriptions, members] = await Promise.all([
       loadTransactionRows(range),
       loadRefundRows(range),
@@ -86,13 +95,6 @@ export default route({
         createdAt: r.created_at,
       })
       refundsByTxn.set(r.transaction_id, list)
-    }
-
-    const stamp = new Date().toISOString()
-
-    if (query.format === 'csv') {
-      sendCsv(res, transactions, stamp)
-      return
     }
 
     sendFile(
@@ -180,10 +182,29 @@ async function countOverLimit(range: ExportRange): Promise<number> {
 
 async function loadTransactionRows(range: ExportRange): Promise<RawRow[]> {
   return (await sql()`
-    with refund_totals as (
-      select transaction_id, sum(amount_cents) as refunded_cents
-      from transaction_refunds
-      group by transaction_id
+    with scoped as (
+      select
+        t.id,
+        t.member_id,
+        t.kind,
+        t.amount_cents,
+        t.occurred_on,
+        t.note,
+        t.category_id,
+        t.account_id,
+        t.to_account_id,
+        t.recurring_rule_id,
+        t.created_at
+      from transactions t
+      where (${range.from}::date is null or t.occurred_on >= ${range.from}::date)
+        and (${range.to}::date is null or t.occurred_on <= ${range.to}::date)
+        and (${range.owner}::text = 'all' or t.member_id is not distinct from ${['shared', 'all'].includes(range.owner) ? null : range.owner}::uuid)
+    ),
+    refund_totals as (
+      select r.transaction_id, sum(r.amount_cents) as refunded_cents
+      from transaction_refunds r
+      where r.transaction_id in (select id from scoped where kind = 'expense')
+      group by r.transaction_id
     )
     select
       t.id,
@@ -199,16 +220,13 @@ async function loadTransactionRows(range: ExportRange): Promise<RawRow[]> {
       ta.name as to_account_name,
       t.recurring_rule_id,
       t.created_at::text as created_at
-    from transactions t
+    from scoped t
     left join refund_totals rf on rf.transaction_id = t.id
     left join members m on m.id = t.member_id
     left join categories c on c.id = t.category_id
     left join categories p on p.id = c.parent_id
     left join accounts a on a.id = t.account_id
     left join accounts ta on ta.id = t.to_account_id
-    where (${range.from}::date is null or t.occurred_on >= ${range.from}::date)
-      and (${range.to}::date is null or t.occurred_on <= ${range.to}::date)
-      and (${range.owner}::text = 'all' or t.member_id is not distinct from ${['shared', 'all'].includes(range.owner) ? null : range.owner}::uuid)
     order by t.occurred_on desc, t.created_at desc
   `) as unknown as RawRow[]
 }
