@@ -33,11 +33,8 @@ const page = useResource(
     const requested = month.value
     const scope = ledger.currentScope
     const requestedLimit = limit.value
-    const [list, summary] = await Promise.all([
-      queries.transactions({ month: requested, limit: requestedLimit, owner: scope }),
-      queries.summary(requested, 0, scope),
-    ])
-    return { month: requested, scope, list, summary }
+    const list = await queries.transactions({ month: requested, limit: requestedLimit, owner: scope })
+    return { month: requested, scope, list }
   },
   // 缓存键包含月份与加载条数。
   () => `ledger:${month.value}:${limit.value}:${ledger.currentScope}`,

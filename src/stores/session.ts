@@ -6,6 +6,7 @@ import { clearResourceCache } from '@/lib/resource-cache'
 import { useAppearanceStore } from '@/stores/appearance'
 import { useLedgerStore } from '@/stores/ledger'
 import { hasOfflineSession, localDb } from '@/lib/offline-db'
+import { offlineReady } from '@/lib/offline'
 
 export type SessionStatus = 'unknown' | 'checking' | 'authenticated' | 'anonymous'
 
@@ -80,6 +81,7 @@ export const useSessionStore = defineStore('session', () => {
       // 服务端退出失败时仍须清空本地状态。
     }
     status.value = 'anonymous'
+    offlineReady.value = false
     // 清空共享数据与个性化外观，避免重新登录后显示旧会话内容。
     useLedgerStore().reset()
     useAppearanceStore().reset()

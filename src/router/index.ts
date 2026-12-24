@@ -2,7 +2,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
 import { isChunkLoadError, recoverFromChunkError } from '@/lib/chunk-recovery'
 import { localDb } from '@/lib/offline-db'
-import { syncOffline } from '@/lib/offline'
+import { offlineReady, syncOffline } from '@/lib/offline'
 import { useSessionStore } from '@/stores/session'
 import GamePlayView from '@/views/GamePlayView.vue'
 import GamesView from '@/views/GamesView.vue'
@@ -104,10 +104,12 @@ router.beforeEach(async (to) => {
     return { name: 'unlock', query: to.fullPath === '/' ? {} : { next: to.fullPath } }
   }
 
-  if (!await localDb.meta.get('ready')) {
+  if (!offlineReady.value && !await localDb.meta.get('ready')) {
     // 设置页展示运行状态与退出入口，不应被首次离线同步阻塞。
     if (to.name === 'settings') void syncOffline()
     else await syncOffline()
+  } else {
+    offlineReady.value = true
   }
 
   return true

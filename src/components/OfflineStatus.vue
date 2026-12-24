@@ -17,12 +17,26 @@ const label = computed(() => syncing.value ? '正在同步' : !online.value
   ? !offlineReady.value ? '离线 · 请先联网同步' : pendingCount.value ? `离线 · ${pendingCount.value} 笔待同步` : '离线 · 可查看和记账'
   : syncError.value ? pendingCount.value ? `${pendingCount.value} 笔待同步` : '同步未完成'
     : pendingCount.value ? `${pendingCount.value} 笔待同步` : '')
+let initialized = false
+let prevPending = -1
+let prevReady: string | undefined
+
 const subscription = liveQuery(async () => ({
   pending: new Set((await localDb.outbox.toArray()).map((change) => change.id)).size,
   ready: (await localDb.meta.get('ready'))?.value,
 })).subscribe({ next: (state) => {
+  const changed = state.pending !== prevPending || state.ready !== prevReady
+  prevPending = state.pending
+  prevReady = state.ready
   pendingCount.value = state.pending
   offlineReady.value = Boolean(state.ready)
+  // 忽略 sync-lock 等无关 meta 变更引起的重复广播，避免无意义的全页重载风暴。
+  if (!initialized) {
+    initialized = true
+    void ledger.ensure()
+    return
+  }
+  if (!changed) return
   ledger.touch()
   void ledger.refresh()
 }, error: () => { syncError.value = '无法访问本机存储。' } })

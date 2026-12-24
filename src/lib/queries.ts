@@ -1,7 +1,18 @@
 /** 数据访问层，集中管理接口路径与请求参数。 */
 import { api, apiFetch } from '@/lib/api'
 import { localDb } from '@/lib/offline-db'
-import { localQueries, onlineMutation, queueTransaction, syncOffline } from '@/lib/offline'
+import {
+  deleteLocalAccount,
+  deleteLocalCategory,
+  localQueries,
+  onlineMutation,
+  patchLocalAccount,
+  patchLocalCategory,
+  patchLocalMember,
+  patchLocalTransaction,
+  queueTransaction,
+  syncOffline,
+} from '@/lib/offline'
 import type {
   AiProtocol,
   LedgerScope,
@@ -138,28 +149,51 @@ export interface AiChannelTestInput {
   ocrText: string
 }
 
+const inFlightGets = new Map<string, Promise<unknown>>()
+
+function dedupeGet<T>(key: string, loader: () => Promise<T>): Promise<T> {
+  const existing = inFlightGets.get(key)
+  if (existing) return existing as Promise<T>
+  const promise = loader().finally(() => {
+    if (inFlightGets.get(key) === promise) inFlightGets.delete(key)
+  })
+  inFlightGets.set(key, promise)
+  return promise
+}
+
 export const queries = {
   session: () => api.get<{ authenticated: boolean }>('/api/auth/session'),
 
   members: () => localQueries.members().then((local) => local ?? api.get<MembersResponse>('/api/members')),
   themeCatalog: (refresh = false) =>
     api.get<ThemeCatalogResponse>(refresh ? '/api/themes/catalog?refresh=1' : '/api/themes/catalog'),
-  createMember: (input: { name: string }) =>
-    onlineMutation(api.post<{ member: MemberDto }>('/api/members', input)),
-  updateMember: (
+  createMember: async (input: { name: string }) => {
+    const res = await api.post<{ member: MemberDto }>('/api/members', input)
+    await patchLocalMember(res.member)
+    return res
+  },
+  updateMember: async (
     id: string,
     input: Partial<Pick<MemberDto, 'name' | 'sortOrder' | 'archived' | 'theme' | 'font'>>,
-  ) => onlineMutation(api.patch<{ member: MemberDto }>(`/api/members/${id}`, clean(input))),
+  ) => {
+    const res = await api.patch<{ member: MemberDto }>(`/api/members/${id}`, clean(input))
+    await patchLocalMember(res.member)
+    return res
+  },
   deleteMember: (id: string) => onlineMutation(api.delete<{ ok: true }>(`/api/members/${id}`)),
   memberBackground: (id: string) => api.get<MemberBackgroundResponse>(`/api/members/${id}/background`),
-  uploadMemberBackground: (id: string, backgroundImage: string) =>
-    onlineMutation(
-      api.post<{ member: MemberDto; version: string }>(`/api/members/${id}/background`, {
-        backgroundImage,
-      }),
-    ),
-  deleteMemberBackground: (id: string) =>
-    onlineMutation(api.delete<{ member: MemberDto }>(`/api/members/${id}/background`)),
+  uploadMemberBackground: async (id: string, backgroundImage: string) => {
+    const res = await api.post<{ member: MemberDto; version: string }>(`/api/members/${id}/background`, {
+      backgroundImage,
+    })
+    await patchLocalMember(res.member)
+    return res
+  },
+  deleteMemberBackground: async (id: string) => {
+    const res = await api.delete<{ member: MemberDto }>(`/api/members/${id}/background`)
+    await patchLocalMember(res.member)
+    return res
+  },
 
   summary: (month: string, recent = 0, owner = 'all') =>
     localQueries.summary(month, recent, owner).then((local) => local ?? api.get<SummaryResponse>(`/api/summary?month=${month}&recent=${recent}&owner=${encodeURIComponent(owner)}`)),
@@ -167,24 +201,25 @@ export const queries = {
   stats: (month: string, months = 6, owner = 'all') =>
     localQueries.stats(month, months, owner).then((local) => local ?? api.get<StatsResponse>(`/api/stats?month=${month}&months=${months}&owner=${encodeURIComponent(owner)}`)),
 
-  budgets: async (month: string) => {
-    if (navigator.onLine) {
-      try {
-        const value = await api.get<BudgetsResponse>(`/api/budgets?month=${month}`)
-        await localDb.resources.put({ key: `offline-budgets:${month}`, value, at: Date.now() })
-        return (await localQueries.budgets(month)) ?? value
-      } catch (error) {
-        const local = await localQueries.budgets(month)
-        if (local) return local
-        throw error
+  budgets: (month: string) =>
+    dedupeGet(`budgets:${month}`, async () => {
+      if (navigator.onLine) {
+        try {
+          const value = await api.get<BudgetsResponse>(`/api/budgets?month=${month}`)
+          await localDb.resources.put({ key: `offline-budgets:${month}`, value, at: Date.now() }).catch(() => {})
+          return (await localQueries.budgets(month)) ?? value
+        } catch (error) {
+          const local = await localQueries.budgets(month)
+          if (local) return local
+          throw error
+        }
       }
-    }
-    const local = await localQueries.budgets(month)
-    return local ?? api.get<BudgetsResponse>(`/api/budgets?month=${month}`)
-  },
+      const local = await localQueries.budgets(month)
+      return local ?? api.get<BudgetsResponse>(`/api/budgets?month=${month}`)
+    }),
 
   saveBudget: (input: BudgetInput) =>
-    onlineMutation(api.post<{ budget: BudgetDto }>('/api/budgets', clean(input))),
+    api.post<{ budget: BudgetDto }>('/api/budgets', clean(input)),
 
   deleteBudget: (id: string) => api.delete<{ ok: true }>(`/api/budgets/${id}`),
 
@@ -198,33 +233,39 @@ export const queries = {
 
   deleteRecurringRule: (id: string) => api.delete<{ ok: true }>(`/api/recurring/${id}`),
 
-  subscriptions: async (owner: LedgerScope = 'all') => {
-    const cacheKey = `offline-subscriptions:${owner}`
-    const url = `/api/subscriptions?owner=${encodeURIComponent(owner)}`
-    if (navigator.onLine) {
-      try {
-        const value = await api.get<SubscriptionsResponse>(url)
-        await localDb.resources.put({ key: cacheKey, value, at: Date.now() }).catch(() => {})
-        return value
-      } catch (error) {
-        const cached = await localDb.resources.get(cacheKey).catch(() => undefined)
-        if (cached?.value) return cached.value as SubscriptionsResponse
-        throw error
+  subscriptions: (owner: LedgerScope = 'all') =>
+    dedupeGet(`subscriptions:${owner}`, async () => {
+      const cacheKey = `offline-subscriptions:${owner}`
+      const url = `/api/subscriptions?owner=${encodeURIComponent(owner)}`
+      if (navigator.onLine) {
+        try {
+          const value = await api.get<SubscriptionsResponse>(url)
+          await localDb.resources.put({ key: cacheKey, value, at: Date.now() }).catch(() => {})
+          return value
+        } catch (error) {
+          const cached = await localDb.resources.get(cacheKey).catch(() => undefined)
+          if (cached?.value) return cached.value as SubscriptionsResponse
+          throw error
+        }
       }
-    }
-    const cached = await localDb.resources.get(cacheKey).catch(() => undefined)
-    if (cached?.value) return cached.value as SubscriptionsResponse
-    return api.get<SubscriptionsResponse>(url)
+      const cached = await localDb.resources.get(cacheKey).catch(() => undefined)
+      if (cached?.value) return cached.value as SubscriptionsResponse
+      return api.get<SubscriptionsResponse>(url)
+    }),
+
+  createSubscription: async (input: SubscriptionInput) => {
+    const res = await api.post<{ subscription: SubscriptionDto }>('/api/subscriptions', clean(input))
+    if (input.autoRecord) void syncOffline()
+    return res
   },
 
-  createSubscription: (input: SubscriptionInput) =>
-    onlineMutation(api.post<{ subscription: SubscriptionDto }>('/api/subscriptions', clean(input))),
+  updateSubscription: async (id: string, input: Partial<SubscriptionInput>) => {
+    const res = await api.patch<{ subscription: SubscriptionDto }>(`/api/subscriptions/${id}`, clean(input))
+    if (input.autoRecord) void syncOffline()
+    return res
+  },
 
-  updateSubscription: (id: string, input: Partial<SubscriptionInput>) =>
-    onlineMutation(api.patch<{ subscription: SubscriptionDto }>(`/api/subscriptions/${id}`, clean(input))),
-
-  deleteSubscription: (id: string) =>
-    onlineMutation(api.delete<{ ok: true }>(`/api/subscriptions/${id}`)),
+  deleteSubscription: (id: string) => api.delete<{ ok: true }>(`/api/subscriptions/${id}`),
 
   /** 把该发生的周期账补出来。幂等，可以放心重复调。 */
   transactions: (params: {
@@ -262,48 +303,68 @@ export const queries = {
 
   createRefund: async (transactionId: string, input: TransactionRefundInput) => {
     if (await localDb.outbox.where('id').equals(transactionId).count() > 0) await syncOffline()
-    return onlineMutation(
-      api.post<{ refund: TransactionRefundDto; transaction: TransactionDto }>(
-        `/api/transactions/${transactionId}/refunds`,
-        clean(input),
-      ),
+    const res = await api.post<{ refund: TransactionRefundDto; transaction: TransactionDto }>(
+      `/api/transactions/${transactionId}/refunds`,
+      clean(input),
     )
+    await patchLocalTransaction(res.transaction)
+    return res
   },
 
   updateRefund: async (transactionId: string, refundId: string, input: Partial<TransactionRefundInput>) => {
     if (await localDb.outbox.where('id').equals(transactionId).count() > 0) await syncOffline()
-    return onlineMutation(
-      api.patch<{ refund: TransactionRefundDto; transaction: TransactionDto }>(
-        `/api/transactions/${transactionId}/refunds/${refundId}`,
-        clean(input),
-      ),
+    const res = await api.patch<{ refund: TransactionRefundDto; transaction: TransactionDto }>(
+      `/api/transactions/${transactionId}/refunds/${refundId}`,
+      clean(input),
     )
+    await patchLocalTransaction(res.transaction)
+    return res
   },
 
   deleteRefund: async (transactionId: string, refundId: string) => {
     if (await localDb.outbox.where('id').equals(transactionId).count() > 0) await syncOffline()
-    return onlineMutation(
-      api.delete<{ ok: true; transaction: TransactionDto | null }>(
-        `/api/transactions/${transactionId}/refunds/${refundId}`,
-      ),
+    const res = await api.delete<{ ok: true; transaction: TransactionDto | null }>(
+      `/api/transactions/${transactionId}/refunds/${refundId}`,
     )
+    await patchLocalTransaction(res.transaction)
+    return res
   },
 
-  createAccount: (input: AccountInput) =>
-    onlineMutation(api.post<{ account: AccountDto }>('/api/accounts', clean(input))),
+  createAccount: async (input: AccountInput) => {
+    const res = await api.post<{ account: AccountDto }>('/api/accounts', clean(input))
+    await patchLocalAccount(res.account)
+    return res
+  },
 
-  updateAccount: (id: string, input: Partial<AccountInput> & { archived?: boolean }) =>
-    onlineMutation(api.patch<{ account: AccountDto }>(`/api/accounts/${id}`, clean(input))),
+  updateAccount: async (id: string, input: Partial<AccountInput> & { archived?: boolean }) => {
+    const res = await api.patch<{ account: AccountDto }>(`/api/accounts/${id}`, clean(input))
+    await patchLocalAccount(res.account)
+    return res
+  },
 
-  deleteAccount: (id: string) => onlineMutation(api.delete<{ ok: true }>(`/api/accounts/${id}`)),
+  deleteAccount: async (id: string) => {
+    const res = await api.delete<{ ok: true }>(`/api/accounts/${id}`)
+    await deleteLocalAccount(id)
+    return res
+  },
 
-  createCategory: (input: CategoryInput) =>
-    onlineMutation(api.post<{ category: CategoryDto }>('/api/categories', clean(input))),
+  createCategory: async (input: CategoryInput) => {
+    const res = await api.post<{ category: CategoryDto }>('/api/categories', clean(input))
+    await patchLocalCategory(res.category)
+    return res
+  },
 
-  updateCategory: (id: string, input: { defaultShared?: boolean; name?: string; icon?: string | null; archived?: boolean }) =>
-    onlineMutation(api.patch<{ category: CategoryDto }>(`/api/categories/${id}`, clean(input))),
+  updateCategory: async (id: string, input: { defaultShared?: boolean; name?: string; icon?: string | null; archived?: boolean }) => {
+    const res = await api.patch<{ category: CategoryDto }>(`/api/categories/${id}`, clean(input))
+    await patchLocalCategory(res.category, input.archived !== undefined)
+    return res
+  },
 
-  deleteCategory: (id: string) => onlineMutation(api.delete<{ ok: true }>(`/api/categories/${id}`)),
+  deleteCategory: async (id: string) => {
+    const res = await api.delete<{ ok: true }>(`/api/categories/${id}`)
+    await deleteLocalCategory(id)
+    return res
+  },
 
   aiChannels: () => api.get<AiChannelsResponse>('/api/ai-channels'),
 
