@@ -167,14 +167,63 @@ body {
   line-height: 1;
 }
 
+.card-tile:not(.blocked) {
+  box-shadow: 0 5px 0 #6b9649, 0 8px 14px rgba(27, 56, 14, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
 .card-tile:active:not(.blocked) {
-  transform: translateY(2px) scale(0.96);
+  transform: translateY(2px) scale(0.95);
 }
 
 .card-tile.blocked {
-  filter: brightness(0.58) saturate(0.65);
+  filter: brightness(0.56) saturate(0.62);
   cursor: default;
   box-shadow: 0 4px 0 #4d6b35, 0 5px 6px rgba(15, 35, 8, 0.24);
+}
+
+/* 飞入卡槽的弧线动效克隆牌 */
+.fly-tile {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #ffffff 0%, #fdf8e7 100%);
+  border: 2px solid #597c3d;
+  box-shadow: 0 6px 14px rgba(27, 56, 14, 0.34);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform, opacity;
+}
+
+/* 三消爆破粒子与连消飘字 */
+.burst-dot {
+  position: fixed;
+  z-index: 65;
+  pointer-events: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  will-change: transform, opacity;
+}
+
+.combo-float {
+  position: fixed;
+  z-index: 66;
+  pointer-events: none;
+  font-size: 16px;
+  font-weight: 900;
+  color: #fef08a;
+  text-shadow: 0 2px 0 #713f12, 0 0 10px rgba(250, 204, 21, 0.75);
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+  animation: comboRise 0.85s cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
+}
+
+@keyframes comboRise {
+  0% { opacity: 0; transform: translate(-50%, 8px) scale(0.72); }
+  22% { opacity: 1; transform: translate(-50%, -14px) scale(1.16); }
+  100% { opacity: 0; transform: translate(-50%, -56px) scale(0.95); }
 }
 
 .card-tile.fogged::after {

@@ -115,6 +115,85 @@
     el._timer = setTimeout(() => el.classList.add('hidden'), 1300);
   }
 
+  /** 弧线飞牌动画：将点击的牌从桌面坐标平滑抛入木质卡槽目标格 */
+  function spawnFlyTile(fromRect, toRect, tile, isFlipped) {
+    if (!fromRect || !toRect || fromRect.width < 4 || toRect.width < 4) return;
+    const fly = document.createElement('div');
+    fly.className = 'fly-tile';
+    fly.style.left = `${fromRect.left}px`;
+    fly.style.top = `${fromRect.top}px`;
+    fly.style.width = `${fromRect.width}px`;
+    fly.style.height = `${fromRect.height}px`;
+    fly.style.fontSize = `${Math.round(fromRect.width * 0.56)}px`;
+    const inner = document.createElement('span');
+    inner.className = 'tile-inner';
+    inner.style.background = tile.sym.bg;
+    inner.textContent = tile.sym.icon;
+    fly.appendChild(inner);
+    document.body.appendChild(fly);
+
+    const dx = toRect.left + toRect.width / 2 - (fromRect.left + fromRect.width / 2);
+    const dy = toRect.top + toRect.height / 2 - (fromRect.top + fromRect.height / 2);
+    const scaleX = toRect.width / fromRect.width;
+    const scaleY = toRect.height / fromRect.height;
+    const midY = dy * 0.42 + (isFlipped ? 26 : -26);
+    const rot = isFlipped ? 180 : 0;
+
+    const anim = fly.animate(
+      [
+        { transform: `translate(0px, 0px) rotate(${rot}deg) scale(1.06)`, opacity: 1 },
+        { transform: `translate(${dx * 0.5}px, ${midY}px) rotate(${rot + (dx >= 0 ? 8 : -8)}deg) scale(1.12)`, opacity: 1, offset: 0.48 },
+        { transform: `translate(${dx}px, ${dy}px) rotate(${rot}deg) scale(${scaleX.toFixed(2)}, ${scaleY.toFixed(2)})`, opacity: 0.92 },
+      ],
+      { duration: 170, easing: 'cubic-bezier(0.22, 0.88, 0.36, 1)', fill: 'forwards' },
+    );
+    anim.onfinish = () => fly.remove();
+    setTimeout(() => { if (fly.parentNode) fly.remove(); }, 240);
+  }
+
+  /** 三消瞬间在卡槽处绽放彩色星点与连消飘字 */
+  function spawnDockBurst(dockEl, matchIndices, comboCount, isFlipped) {
+    const slots = dockEl.children;
+    const midIndex = matchIndices.length > 0 ? matchIndices[Math.floor(matchIndices.length / 2)] : 1;
+    const anchor = slots[midIndex] || dockEl;
+    const rect = anchor.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const colors = ['#fef08a', '#4ade80', '#fb923c', '#38bdf8', '#f472b6', '#ffffff'];
+
+    for (let i = 0; i < 14; i += 1) {
+      const dot = document.createElement('div');
+      dot.className = 'burst-dot';
+      dot.style.left = `${cx}px`;
+      dot.style.top = `${cy}px`;
+      dot.style.background = colors[i % colors.length];
+      document.body.appendChild(dot);
+
+      const ang = (Math.PI * 2 * i) / 14 + (Math.random() - 0.5) * 0.35;
+      const dist = 28 + Math.random() * 44;
+      const tx = Math.cos(ang) * dist;
+      const ty = Math.sin(ang) * dist + (isFlipped ? 14 : -14);
+
+      const anim = dot.animate(
+        [
+          { transform: 'translate(-50%, -50%) scale(1.2)', opacity: 1 },
+          { transform: `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(0.15)`, opacity: 0 },
+        ],
+        { duration: 420 + Math.random() * 140, easing: 'cubic-bezier(0.16, 0.9, 0.3, 1)', fill: 'forwards' },
+      );
+      anim.onfinish = () => dot.remove();
+      setTimeout(() => { if (dot.parentNode) dot.remove(); }, 620);
+    }
+
+    const label = document.createElement('div');
+    label.className = 'combo-float';
+    label.style.left = `${cx}px`;
+    label.style.top = `${cy + (isFlipped ? 18 : -18)}px`;
+    label.textContent = comboCount >= 3 ? `⚡ 爆消 x${comboCount}!` : comboCount === 2 ? '🔥 连消 x2!' : '✨ 消除 +3';
+    document.body.appendChild(label);
+    setTimeout(() => label.remove(), 900);
+  }
+
   function shuffleArray(arr, rng) {
     for (let i = arr.length - 1; i > 0; i -= 1) {
       const j = Math.floor(rng() * (i + 1));
@@ -208,6 +287,7 @@
       this.tempRowEl = options.tempRowEl || null;
       this.toastEl = options.toastEl || null;
       this.dockLimit = options.dockLimit || 7;
+      this.isFlipped = options.isFlipped || (() => false);
       this.cols = options.cols;
       this.rows = options.rows;
       this.tiles = options.tiles;
@@ -263,13 +343,15 @@
       }, 2450);
     }
 
-    pickTile(tile) {
+    pickTile(tile, sourceEl) {
       if (roundOver || this.locked) return;
       if (tile.status === 'board' && this.isCovered(tile)) {
         audio.playWall();
         return;
       }
       if (this.dock.length >= this.dockLimit) return;
+
+      const fromRect = sourceEl ? sourceEl.getBoundingClientRect() : null;
 
       audio.unlock();
       audio.playTap();
@@ -294,15 +376,23 @@
       }
       this.dock.splice(insertAt, 0, tile);
 
+      // 计算卡槽目标格位置并播放弧线飞牌动效
+      const targetSlot = this.dockEl.children[insertAt];
+      if (fromRect && targetSlot) {
+        spawnFlyTile(fromRect, targetSlot.getBoundingClientRect(), tile, this.isFlipped());
+      }
+
       // 检测是否凑齐 3 张相同
       const sameTiles = this.dock.filter((t) => t.sym.id === tile.sym.id);
       if (sameTiles.length >= 3) {
         const toClear = sameTiles.slice(0, 3);
+        const matchIndices = toClear.map((t) => this.dock.indexOf(t)).filter((i) => i >= 0);
         const now = Date.now();
         this.comboCount = now - this.lastMatchAt < 4000 ? this.comboCount + 1 : 1;
         this.lastMatchAt = now;
 
         this.render(toClear.map((t) => t.id));
+        spawnDockBurst(this.dockEl, matchIndices, this.comboCount, this.isFlipped());
         audio.playPop(this.comboCount);
         this.locked = true;
 
@@ -457,7 +547,7 @@
 
         btn.addEventListener('pointerdown', (e) => {
           e.preventDefault();
-          this.pickTile(tile);
+          this.pickTile(tile, btn);
         });
         this.boardEl.appendChild(btn);
       });
@@ -478,7 +568,7 @@
             btn.appendChild(inner);
             btn.addEventListener('pointerdown', (e) => {
               e.preventDefault();
-              this.pickTile(tile);
+              this.pickTile(tile, btn);
             });
             this.tempRowEl.appendChild(btn);
           });
@@ -637,6 +727,7 @@
         dockEl: dom.p2Dock,
         toastEl: dom.p2Toast,
         dockLimit: 6,
+        isFlipped: () => faceFlip,
         cols: duelCfg.cols,
         rows: duelCfg.rows,
         tiles: cloneTiles(templateTiles),
