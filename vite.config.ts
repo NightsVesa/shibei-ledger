@@ -90,6 +90,10 @@ export default defineConfig({
                     for (const key of ['mode', 'p1', 'p2', 'seed', 'duelId', 'role', 'challenge']) {
                       url.searchParams.delete(key)
                     }
+                    // 直达和大厅预备共用支持暂停的入口，避开旧版未带版本号的缓存。
+                    if (url.pathname === '/games-static/ebike-parking-jam/index.html' && !url.searchParams.has('v')) {
+                      url.searchParams.set('v', '12')
+                    }
                   }
                   return url.href
                 },

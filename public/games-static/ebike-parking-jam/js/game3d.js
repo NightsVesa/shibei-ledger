@@ -23,6 +23,11 @@
   const BASE_BAYS = 5;
   const VISIBLE_QUEUE_MAX = 7;
 
+  // 在预备工作之间交还主线程，让大厅处理点击和滚动。隐藏 iframe 的 RAF 可能被暂停。
+  function yieldToHall() {
+    return new Promise(resolve => setTimeout(resolve, 0));
+  }
+
   // Materials belong to the current scene. The small texture palette is shared across levels.
   function disposeModel(root) {
     const resources = new Set();
@@ -149,9 +154,17 @@
     toastTimer: null,
     miniToastTimer: null,
 
-    init() {
+    async init() {
       this.canvas = document.getElementById('game-canvas');
       this.fxLayer = document.getElementById('fx-layer');
+      const frame = window.frameElement;
+      const preparing = () => frame?.hasAttribute('data-preparing');
+      const startedInHall = preparing();
+      let progressChanged = false;
+      const onStorage = (event) => {
+        if (!event.key || event.key.startsWith('ebike_')) progressChanged = true;
+      };
+      if (startedInHall) window.addEventListener('storage', onStorage);
 
       try {
         const savedLvl = parseInt(localStorage.getItem('ebike_highest_lvl') || '1', 10);
@@ -173,19 +186,70 @@
         if (!isNaN(savedCur) && savedCur >= 1 && savedCur <= this.highestUnlocked) {
           resumeLevel = savedCur;
         }
-        localStorage.setItem('ebike_highest_lvl', String(this.highestUnlocked));
       } catch (_) {}
 
       this._initThree();
-      this._bindUI();
-      this._bindInput();
+      if (preparing()) await yieldToHall();
       this._updateAudioButtons();
-
+      this.startLevel(resumeLevel, false, false);
       window.addEventListener('resize', () => this.handleResize());
 
-      this.startLevel(resumeLevel, false);
+      if (preparing()) await this._prepareMaterials(preparing);
+      if (preparing()) {
+        // 只绘制一次完整场景。大厅不运行游戏循环、不写存档。
+        this.update(0);
+        this.renderer.render(this.scene, this.camera);
+        await new Promise(resolve => {
+          const observer = new MutationObserver(() => {
+            if (preparing()) return;
+            observer.disconnect();
+            resolve();
+          });
+          observer.observe(frame, { attributes: true, attributeFilter: ['data-preparing'] });
+        });
+      }
+      window.removeEventListener('storage', onStorage);
+      if (startedInHall && (progressChanged || this.renderer.getContext().isContextLost())) {
+        window.location.reload();
+        return;
+      }
+
+      try {
+        localStorage.setItem('ebike_highest_lvl', String(this.highestUnlocked));
+        localStorage.setItem('ebike_current_lvl', String(this.currentLevel));
+      } catch (_) {}
+      this._bindUI();
+      this._bindInput();
       this.lastTs = performance.now();
       this.rafId = requestAnimationFrame((ts) => this.loop(ts));
+      if (frame) {
+        window.parent.postMessage({
+          source: 'shibei-minigame', gameId: 'ebike-parking-jam', type: 'ready',
+        }, window.location.origin);
+      }
+    },
+
+    async _prepareMaterials(preparing) {
+      // r147 同步编译，按可见材质分批。克隆节点复用原材质，保持场景树和灯光不变。
+      const batch = new THREE.Scene();
+      for (const light of Object.values(this.streetLights)) batch.add(light.clone());
+      const meshes = new Map();
+      this.worldGroup.traverseVisible(obj => {
+        if (obj.isMesh && obj.material.visible) meshes.set(obj.material, obj);
+      });
+      let deadline = 0;
+      for (const mesh of meshes.values()) {
+        if (performance.now() >= deadline) {
+          await yieldToHall();
+          if (!preparing()) return;
+          deadline = performance.now() + 6;
+        }
+        const sample = mesh.clone(false);
+        batch.add(sample);
+        this.renderer.compile(batch, this.camera);
+        batch.remove(sample);
+      }
+      await yieldToHall();
     },
 
     _initThree() {
@@ -352,12 +416,14 @@
       this.state.frontMarker = null;
     },
 
-    startLevel(levelNum, showBanner) {
+    startLevel(levelNum, showBanner, saveProgress = true) {
       const targetLevel = Math.max(1, Math.min(levelNum, this.highestUnlocked));
       this.currentLevel = targetLevel;
-      try {
-        localStorage.setItem('ebike_current_lvl', String(this.currentLevel));
-      } catch (_) {}
+      if (saveProgress) {
+        try {
+          localStorage.setItem('ebike_current_lvl', String(this.currentLevel));
+        } catch (_) {}
+      }
 
       this._clearWorld();
 

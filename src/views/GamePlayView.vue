@@ -27,21 +27,24 @@ import { useGameDuelsStore } from '@/stores/game-duels'
 import { useLedgerStore } from '@/stores/ledger'
 import { useSessionStore } from '@/stores/session'
 
+const props = defineProps<{ preparing?: boolean }>()
 const route = useRoute()
 const router = useRouter()
 const session = useSessionStore()
 const ledger = useLedgerStore()
 const duels = useGameDuelsStore()
 
-const slug = computed(() => String(route.params.slug ?? ''))
+const slug = computed(() => props.preparing ? 'ebike-parking-jam' : String(route.params.slug ?? ''))
 const game = computed(() => getMinigameBySlug(slug.value) ?? null)
 
 const duelId = computed(() => {
+  if (props.preparing) return null
   const raw = route.query.duelId
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null
 })
 
 const challengeCode = computed(() => {
+  if (props.preparing) return null
   const raw = route.query.challenge
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null
 })
@@ -102,9 +105,12 @@ const duelBannerText = computed(() => {
   return `${duel.challengerName}(${cText}) VS ${duel.opponentName}(${oText})`
 })
 
+// 预备时绕开旧版 SW 中尚不支持暂停的入口，点击后必须保持同一 URL。
+const preparedEntry = props.preparing
 const iframeSrc = computed(() => {
   const current = game.value
   if (!current) return ''
+  if (preparedEntry && !duelId.value && !challengeCode.value) return current.entryUrl + '?v=12'
   if (duelId.value && duelLoading.value && !activeDuel.value) return ''
   return buildMinigameEntryUrl(current, {
     mode: activeMode.value,
@@ -207,6 +213,8 @@ function startLoadGuard(): void {
 }
 
 function handleIframeLoad(): void {
+  // 预备页会分批构建 3D 场景，收到 ready 前不能移除遮罩。
+  if (preparedEntry) return
   clearLoadTimer()
   loading.value = false
   loadError.value = null
@@ -298,6 +306,7 @@ async function copyShareUrl(url: string): Promise<boolean> {
  * 同源 postMessage 桥接监听：接收游戏内双人对战结算、挑战码分享与退出请求。
  */
 function handleWindowMessage(event: MessageEvent): void {
+  if (props.preparing) return
   if (event.origin !== window.location.origin) return
   if (!isMinigameBridgeEvent(event.data)) return
   if (!game.value || event.data.gameId !== game.value.id) return
@@ -403,16 +412,16 @@ watch(
 )
 
 watch(
-  iframeSrc,
-  (src) => {
-    if (src) startLoadGuard()
+  [iframeSrc, () => props.preparing],
+  ([src, preparing]) => {
+    if (src && !preparing) startLoadGuard()
     else clearLoadTimer()
   },
   { immediate: true },
 )
 
 onMounted(() => {
-  if (session.authenticated && ledger.activeMembers.length === 0) {
+  if (!props.preparing && session.authenticated && ledger.activeMembers.length === 0) {
     void ledger.ensure()
   }
   document.addEventListener('fullscreenchange', syncFullscreenState)
@@ -616,6 +625,7 @@ onBeforeUnmount(() => {
           v-if="iframeSrc"
           :key="`${game.id}-${activeMode}-${duelId ?? ''}-${challengeCode ?? ''}-${iframeKey}`"
           :src="iframeSrc"
+          :data-preparing="preparing ? '' : undefined"
           :title="game.title"
           class="block h-full w-full border-0 bg-transparent"
           sandbox="allow-scripts allow-same-origin"

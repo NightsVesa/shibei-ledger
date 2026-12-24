@@ -21,6 +21,8 @@ import {
   saveDuelPlayers,
   summarizeDuelRecord,
 } from '@/lib/game-duel'
+import { useSessionStore } from '@/stores/session'
+import ArcadeView from '@/views/ArcadeView.vue'
 import GamePlayView from '@/views/GamePlayView.vue'
 import GamesView from '@/views/GamesView.vue'
 
@@ -176,6 +178,7 @@ describe('双人对战工具与挑战码编解码', () => {
 describe('小游戏大厅、游玩壳层与设置入口', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    useSessionStore().status = 'anonymous'
     window.localStorage.clear()
   })
 
@@ -240,6 +243,32 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     expect(router.currentRoute.value.params.slug).toBe('sheep-stack')
     expect(router.currentRoute.value.query.mode).toBe('duel-seed')
     expect(router.currentRoute.value.query.challenge).toBe(code)
+  })
+
+  test('预备电驴后进入同一场景，收到 ready 再揭开遮罩，返回大厅释放原场景', async () => {
+    const router = makeRouter()
+    await router.push('/games')
+    const wrapper = mount(ArcadeView, { global: { plugins: [router] } })
+    wrapper.getComponent(GamesView).vm.$emit('prepareEbike')
+    await flushPromises()
+    const frame = wrapper.get('iframe')
+    expect(frame.attributes('data-preparing')).toBeDefined()
+    const src = frame.attributes('src')
+    await frame.trigger('load')
+    await router.push('/games/ebike-parking-jam')
+    expect(wrapper.get('iframe').element).toBe(frame.element)
+    expect(frame.attributes('src')).toBe(src)
+    expect(frame.attributes('data-preparing')).toBeUndefined()
+    expect(wrapper.find('[role="status"]').exists()).toBe(true)
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: window.location.origin,
+      data: { source: 'shibei-minigame', gameId: 'ebike-parking-jam', type: 'ready' },
+    }))
+    await flushPromises()
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    await router.push('/games')
+    expect(wrapper.find('iframe').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   test('游玩页挂载同源 iframe 并支持加载完成、重开与沉浸全屏', async () => {

@@ -29,7 +29,7 @@ const GAME_ASSET_MANIFEST: Readonly<Record<string, readonly string[]>> = {
     '/games-static/ebike-parking-jam/js/levels.js?v=9',
     '/games-static/ebike-parking-jam/js/models3d.js?v=10',
     '/games-static/ebike-parking-jam/js/streets3d.js?v=9',
-    '/games-static/ebike-parking-jam/js/game3d.js?v=11',
+    '/games-static/ebike-parking-jam/js/game3d.js?v=12',
   ],
 }
 
@@ -88,17 +88,22 @@ export function prefetchGameAssets(slug: string): void {
   }
 }
 
-export function scheduleIdleGamePrefetch(): (() => void) | undefined {
+export function scheduleIdleGamePrefetch(prepareEbike: () => void): (() => void) | undefined {
   if (typeof window === 'undefined' || shouldSkipPrefetch()) return
   const run = () => {
-    if (document.hidden) return
+    if (document.hidden || !navigator.onLine || shouldSkipPrefetch()) return
     for (const slug of LIGHTWEIGHT_IDLE_SLUGS) {
       prefetchGameAssets(slug)
     }
     // 3D 包约 200 KB gzip。网速未知或较慢时只在指向卡片时预取。
     const conn = connectionInfo()
     if (conn?.effectiveType === '4g' && conn.downlink !== undefined && conn.downlink >= 5) {
-      prefetchGameAssets('ebike-parking-jam')
+      const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+      if (memory !== undefined && memory >= 4 && navigator.hardwareConcurrency >= 4) {
+        prepareEbike()
+      } else {
+        prefetchGameAssets('ebike-parking-jam')
+      }
     }
   }
   if (typeof window.requestIdleCallback === 'function') {

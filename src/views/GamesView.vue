@@ -46,6 +46,8 @@ import { useSessionStore } from '@/stores/session'
 
 type HallFilter = 'all' | 'duel' | 'solo'
 
+const props = defineProps<{ preparingEbike?: boolean }>()
+const emit = defineEmits<{ prepareEbike: [] }>()
 const session = useSessionStore()
 const ledger = useLedgerStore()
 const duels = useGameDuelsStore()
@@ -240,10 +242,17 @@ watch(
   { immediate: true },
 )
 
+function warmCard(slug: string) {
+  if (props.preparingEbike && slug === 'ebike-parking-jam') return
+  prefetchGameAssets(slug)
+}
+
 let cancelIdlePrefetch: (() => void) | undefined
 onBeforeUnmount(() => cancelIdlePrefetch?.())
 onMounted(() => {
-  cancelIdlePrefetch = scheduleIdleGamePrefetch()
+  cancelIdlePrefetch = scheduleIdleGamePrefetch(() => {
+    if (activeFilter.value !== 'duel') emit('prepareEbike')
+  })
   if (session.status === 'unknown') {
     void session.refresh()
   }
@@ -555,8 +564,8 @@ onMounted(() => {
           :key="game.id"
           class="game-card"
           data-minigame-card
-          @pointerenter="prefetchGameAssets(game.slug)"
-          @focusin="prefetchGameAssets(game.slug)"
+          @pointerenter="warmCard(game.slug)"
+          @focusin="warmCard(game.slug)"
         >
           <div class="flex items-center gap-3">
             <GameArtwork :slug="game.slug" class="game-art" />
