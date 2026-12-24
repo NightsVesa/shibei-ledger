@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -7,8 +7,20 @@ import {
   MINIGAMES,
   getAvailableMinigames,
   getMinigameBySlug,
+  getMultiplayerMinigames,
   isMinigameBridgeEvent,
 } from '@/config/games'
+import {
+  buildMinigameEntryUrl,
+  clearDuelHistory,
+  decodeDuelChallenge,
+  encodeDuelChallenge,
+  loadDuelHistory,
+  loadDuelPlayers,
+  recordDuelMatch,
+  saveDuelPlayers,
+  summarizeDuelRecord,
+} from '@/lib/game-duel'
 import GamePlayView from '@/views/GamePlayView.vue'
 import GamesView from '@/views/GamesView.vue'
 
@@ -25,7 +37,7 @@ function makeRouter() {
 }
 
 describe('小游戏配置注册表', () => {
-  test('注册表包含电驴抢车位 3D 且静态入口与前端路由无路径冲突', () => {
+  test('注册表包含电驴抢车位 3D 与三款双人热门小游戏，静态入口与前端路由无路径冲突', () => {
     const game = getMinigameBySlug('ebike-parking-jam')
     expect(game).toBeDefined()
     expect(game?.title).toBe('电驴抢车位 3D')
@@ -33,7 +45,12 @@ describe('小游戏配置注册表', () => {
     expect(game?.entryUrl.startsWith('/games-static/')).toBe(true)
     expect(game?.aspectRatio).toBe('9/16')
     expect(game?.status).toBe('available')
-    expect(getAvailableMinigames().length).toBeGreaterThanOrEqual(1)
+    expect(getAvailableMinigames().length).toBeGreaterThanOrEqual(4)
+    expect(getMultiplayerMinigames().map((item) => item.slug)).toEqual([
+      'fruit-merge',
+      'sheep-stack',
+      'neon-air-hockey',
+    ])
     expect(MINIGAMES.every((item) => item.entryUrl.startsWith('/games-static/'))).toBe(true)
   })
 
@@ -45,8 +62,114 @@ describe('小游戏配置注册表', () => {
         type: 'ready',
       }),
     ).toBe(true)
+    expect(
+      isMinigameBridgeEvent({
+        source: 'shibei-minigame',
+        gameId: 'fruit-merge',
+        type: 'duel-finish',
+        payload: { winner: 'p1', p1Score: 1200, p2Score: 900 },
+      }),
+    ).toBe(true)
+    expect(
+      isMinigameBridgeEvent({
+        source: 'shibei-minigame',
+        gameId: 'sheep-stack',
+        type: 'duel-share',
+        payload: { challengeCode: 'SB1.abc' },
+      }),
+    ).toBe(true)
     expect(isMinigameBridgeEvent({ source: 'other', gameId: 'x', type: 'ready' })).toBe(false)
     expect(isMinigameBridgeEvent(null)).toBe(false)
+  })
+})
+
+describe('双人对战工具与挑战码编解码', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
+  test('挑战码编解码往返一致，并支持从完整分享链接提取', () => {
+    const token = encodeDuelChallenge({
+      slug: 'fruit-merge',
+      seed: 428913,
+      challenger: '小贝',
+      score: 1860,
+      durationSec: 90,
+      metric: 'score',
+    })
+    expect(token.startsWith('SB1.')).toBe(true)
+
+    const parsedDirect = decodeDuelChallenge(token)
+    expect(parsedDirect).toEqual({
+      v: 1,
+      slug: 'fruit-merge',
+      seed: 428913,
+      challenger: '小贝',
+      score: 1860,
+      durationSec: 90,
+      metric: 'score',
+    })
+
+    const fromUrl = decodeDuelChallenge(
+      `快来挑战我！https://example.com/games/fruit-merge?mode=duel-seed&challenge=${token}`,
+    )
+    expect(fromUrl?.seed).toBe(428913)
+    expect(fromUrl?.challenger).toBe('小贝')
+    expect(decodeDuelChallenge('invalid-code')).toBeNull()
+  })
+
+  test('本地双人昵称与战绩汇总正常读写并可清空', () => {
+    expect(loadDuelPlayers()).toEqual({ p1: '红方', p2: '蓝方' })
+    saveDuelPlayers({ p1: '阿明', p2: '小红' })
+    expect(loadDuelPlayers()).toEqual({ p1: '阿明', p2: '小红' })
+
+    recordDuelMatch({
+      gameId: 'neon-air-hockey',
+      gameTitle: '霓虹冰球大作战',
+      mode: 'duel-local',
+      p1Name: '阿明',
+      p2Name: '小红',
+      p1Score: 7,
+      p2Score: 5,
+      winner: 'p1',
+    })
+    recordDuelMatch({
+      gameId: 'fruit-merge',
+      gameTitle: '合成大西瓜 · 爆爽版',
+      mode: 'duel-local',
+      p1Name: '阿明',
+      p2Name: '小红',
+      p1Score: 800,
+      p2Score: 950,
+      winner: 'p2',
+    })
+
+    const history = loadDuelHistory()
+    expect(history).toHaveLength(2)
+    expect(summarizeDuelRecord(history)).toEqual({
+      total: 2,
+      p1Wins: 1,
+      p2Wins: 1,
+      draws: 0,
+    })
+
+    clearDuelHistory()
+    expect(loadDuelHistory()).toHaveLength(0)
+  })
+
+  test('buildMinigameEntryUrl 单人默认保持原路径，双人模式携带参数', () => {
+    const ebike = getMinigameBySlug('ebike-parking-jam')!
+    const fruit = getMinigameBySlug('fruit-merge')!
+
+    expect(buildMinigameEntryUrl(ebike, { mode: 'solo' })).toBe(
+      '/games-static/ebike-parking-jam/index.html',
+    )
+    expect(
+      buildMinigameEntryUrl(fruit, {
+        mode: 'duel-local',
+        players: { p1: '小拾', p2: '小贝' },
+      }),
+    ).toContain('/games-static/fruit-merge/index.html?mode=duel-local&')
   })
 })
 
@@ -56,8 +179,20 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     window.localStorage.clear()
   })
 
-  test('大厅页展示游戏卡片、本机进度与扩展占位，并链接到游玩页', async () => {
+  test('大厅页展示全部游戏卡片、双人对战筛选、战绩榜与挑战码入口', async () => {
     window.localStorage.setItem('ebike_highest_lvl', '4')
+    window.localStorage.setItem('fruit_merge_best_score', '2400')
+    recordDuelMatch({
+      gameId: 'neon-air-hockey',
+      gameTitle: '霓虹冰球大作战',
+      mode: 'duel-local',
+      p1Name: '红方',
+      p2Name: '蓝方',
+      p1Score: 7,
+      p2Score: 4,
+      winner: 'p1',
+    })
+
     const router = makeRouter()
     await router.push('/games')
     await router.isReady()
@@ -68,14 +203,46 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
 
     expect(wrapper.text()).toContain('拾贝游乐厅')
     expect(wrapper.text()).toContain('电驴抢车位 3D')
+    expect(wrapper.text()).toContain('合成大西瓜 · 爆爽版')
+    expect(wrapper.text()).toContain('羊羊叠叠乐')
+    expect(wrapper.text()).toContain('霓虹冰球大作战')
     expect(wrapper.text()).toContain('本机最高第 4 关')
+    expect(wrapper.text()).toContain('本机最高 2400 分')
+    expect(wrapper.text()).toContain('总战绩 1 : 0')
     expect(wrapper.text()).toContain('更多小游戏敬请期待')
 
     const playLink = wrapper.find('a[href="/games/ebike-parking-jam"]')
     expect(playLink.exists()).toBe(true)
+
+    const duelLink = wrapper.find('a[href="/games/neon-air-hockey?mode=duel-local"]')
+    expect(duelLink.exists()).toBe(true)
+
+    // 筛选「双人对战」后只显示支持双人对战的 3 款游戏
+    const tabs = wrapper.findAll('[role="tab"]')
+    await tabs[1]!.trigger('click')
+    expect(wrapper.findAll('[data-minigame-card]')).toHaveLength(3)
+    expect(wrapper.text()).not.toContain('电驴抢车位 3D')
+
+    // 粘贴合法挑战码点击应战后跳转到对应游戏同种子 PK 模式
+    const code = encodeDuelChallenge({
+      slug: 'sheep-stack',
+      seed: 901234,
+      challenger: '朋友',
+      score: 52,
+      metric: 'time',
+    })
+    await wrapper.find('#duel-challenge-input').setValue(code)
+    const acceptBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '应战')
+    expect(acceptBtn).toBeDefined()
+    await acceptBtn!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('game-play')
+    expect(router.currentRoute.value.params.slug).toBe('sheep-stack')
+    expect(router.currentRoute.value.query.mode).toBe('duel-seed')
+    expect(router.currentRoute.value.query.challenge).toBe(code)
   })
 
-  test('游玩页挂载同源 iframe 并支持加载完成与重开', async () => {
+  test('游玩页挂载同源 iframe 并支持加载完成、重开与沉浸全屏', async () => {
     const router = makeRouter()
     await router.push('/games/ebike-parking-jam')
     await router.isReady()
@@ -109,6 +276,46 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     expect(wrapper.find('header').exists()).toBe(true)
   })
 
+  test('多人游戏游玩页支持单双人快捷切换并接收 duel-finish 战绩桥接事件', async () => {
+    const router = makeRouter()
+    await router.push('/games/fruit-merge?mode=duel-local')
+    await router.isReady()
+
+    const wrapper = mount(GamePlayView, {
+      global: { plugins: [router] },
+    })
+
+    const iframe = wrapper.find('iframe')
+    expect(iframe.attributes('src')).toContain('/games-static/fruit-merge/index.html?mode=duel-local')
+
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        origin: window.location.origin,
+        data: {
+          source: 'shibei-minigame',
+          gameId: 'fruit-merge',
+          type: 'duel-finish',
+          payload: {
+            mode: 'duel-local',
+            p1Name: '红方',
+            p2Name: '蓝方',
+            p1Score: 1520,
+            p2Score: 1180,
+            winner: 'p1',
+          },
+        },
+      }),
+    )
+
+    const saved = loadDuelHistory()
+    expect(saved).toHaveLength(1)
+    expect(saved[0]?.gameId).toBe('fruit-merge')
+    expect(saved[0]?.winner).toBe('p1')
+    expect(saved[0]?.p1Score).toBe(1520)
+
+    wrapper.unmount()
+  })
+
   test('未知游戏 slug 展示友好兜底与返回大厅入口', async () => {
     const router = makeRouter()
     await router.push('/games/unknown-game')
@@ -132,6 +339,7 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     })
 
     expect(wrapper.text()).toContain('拾贝游乐厅')
+    expect(wrapper.text()).toContain('双人对战')
     await wrapper.find('button').trigger('click')
     expect(pushSpy).toHaveBeenCalledWith({ name: 'games' })
   })

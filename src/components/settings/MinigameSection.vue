@@ -1,12 +1,13 @@
 <script setup lang="ts">
-/** 设置页小游戏入口区块：克制呈现已上线小游戏数量并跳转 /games 大厅。 */
+/** 设置页小游戏入口区块：克制呈现已上线小游戏数量与双人对战亮点并跳转 /games 大厅。 */
 import { ChevronRight, Gamepad2 } from '@lucide/vue'
 import { computed, inject } from 'vue'
 import { routerKey } from 'vue-router'
-import { getAvailableMinigames } from '@/config/games'
+import { getAvailableMinigames, getMultiplayerMinigames } from '@/config/games'
 
 const router = inject(routerKey, null)
 const games = computed(() => getAvailableMinigames())
+const duelGames = computed(() => getMultiplayerMinigames())
 
 function openGames(): void {
   void router?.push({ name: 'games' })
@@ -18,7 +19,7 @@ function openGames(): void {
     <div class="px-5 pt-4">
       <div class="flex items-baseline justify-between gap-3">
         <h2 class="font-mono text-[0.9375rem] font-medium text-ink">小游戏</h2>
-        <span class="machine">{{ games.length }} 款可玩</span>
+        <span class="machine">{{ games.length }} 款可玩 · {{ duelGames.length }} 款双人对战</span>
       </div>
     </div>
 
@@ -35,9 +36,9 @@ function openGames(): void {
         <span class="flex min-w-0 flex-1 items-start gap-2.5">
           <Gamepad2 :size="16" :stroke-width="1.6" class="mt-0.5 shrink-0 text-ink-soft" aria-hidden="true" />
           <span class="min-w-0 flex-1">
-            <span class="block text-[0.9375rem] text-ink">拾贝游乐厅 · 摸鱼一下</span>
+            <span class="block text-[0.9375rem] text-ink">拾贝游乐厅 · 摸鱼与双人对战</span>
             <span class="machine mt-0.5 block truncate">
-              首发：{{ games[0]?.title ?? '即将上线' }} · 进度仅存本机
+              电驴抢车位 / 合成大西瓜 / 羊羊叠叠乐 / 霓虹冰球 · 进度仅存本机
             </span>
           </span>
         </span>

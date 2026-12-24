@@ -1,21 +1,61 @@
 <script setup lang="ts">
-/** 小游戏独立游玩壳层：居中自适应 9:16 街机容器，同源 iframe 挂载静态包。 */
-import { ArrowLeft, ExternalLink, LoaderCircle, Maximize2, Minimize2, RotateCw } from '@lucide/vue'
+/** 小游戏独立游玩壳层：居中自适应 9:16 街机容器，同源 iframe 挂载静态包，支持单人 / 双人对战模式切换与战绩回传。 */
+import { ArrowLeft, ExternalLink, LoaderCircle, Maximize2, Minimize2, RotateCw, Swords } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { toast } from 'vue-sonner'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
 import ReceiptRule from '@/components/receipt/ReceiptRule.vue'
 import { Button } from '@/components/ui/button'
 import {
   getMinigameBySlug,
   isMinigameBridgeEvent,
+  isMinigameMode,
   type MinigameBridgeEvent,
+  type MinigameMode,
 } from '@/config/games'
+import {
+  buildMinigameEntryUrl,
+  loadDuelPlayers,
+  recordDuelMatch,
+  type DuelWinner,
+} from '@/lib/game-duel'
 
 const route = useRoute()
+const router = useRouter()
 
 const slug = computed(() => String(route.params.slug ?? ''))
 const game = computed(() => getMinigameBySlug(slug.value) ?? null)
+
+const challengeCode = computed(() => {
+  const raw = route.query.challenge
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null
+})
+
+const activeMode = computed<MinigameMode>(() => {
+  const current = game.value
+  if (!current) return 'solo'
+  const rawMode = route.query.mode
+  if (isMinigameMode(rawMode) && current.modes.includes(rawMode)) {
+    return rawMode
+  }
+  if (challengeCode.value && current.modes.includes('duel-seed')) {
+    return 'duel-seed'
+  }
+  return 'solo'
+})
+
+const iframeSrc = computed(() => {
+  const current = game.value
+  if (!current) return ''
+  return buildMinigameEntryUrl(current, {
+    mode: activeMode.value,
+    players: loadDuelPlayers(),
+    challengeCode: challengeCode.value,
+  })
+})
+
+const stageThemeColor = computed(() => game.value?.themeColor ?? '#9ee095')
 
 const stageContainerEl = ref<HTMLElement | null>(null)
 const iframeKey = ref(0)
@@ -65,6 +105,16 @@ function reloadGame(): void {
   startLoadGuard()
 }
 
+function switchMode(nextMode: MinigameMode): void {
+  if (!game.value || !game.value.modes.includes(nextMode)) return
+  if (activeMode.value === nextMode && !challengeCode.value) return
+  void router.replace({
+    name: 'game-play',
+    params: { slug: game.value.slug },
+    query: nextMode === 'solo' ? {} : { mode: nextMode },
+  })
+}
+
 function syncFullscreenState(): void {
   const active = Boolean(document.fullscreenElement)
   isNativeFullscreen.value = active
@@ -109,20 +159,84 @@ async function toggleFullscreen(): Promise<void> {
   isImmersive.value = true
 }
 
+function parseDuelWinner(raw: unknown): DuelWinner {
+  if (raw === 'p1' || raw === 'p2' || raw === 'draw') return raw
+  return 'draw'
+}
+
+async function copyShareUrl(url: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(url)
+      return true
+    }
+  } catch {
+    // 忽略剪贴板权限受限
+  }
+  return false
+}
+
 /**
- * 预留同源 postMessage 桥接监听：二期接入主站积分、云存档或排行榜时直接在此分发。
+ * 同源 postMessage 桥接监听：接收游戏内双人对战结算、挑战码分享与退出请求。
  */
 function handleWindowMessage(event: MessageEvent): void {
   if (event.origin !== window.location.origin) return
   if (!isMinigameBridgeEvent(event.data)) return
-  if (game.value && event.data.gameId !== game.value.id) return
+  if (!game.value || event.data.gameId !== game.value.id) return
   lastBridgeEvent.value = event.data
+
+  if (event.data.type === 'request-exit') {
+    void router.push({ name: 'games' })
+    return
+  }
+
+  if (event.data.type === 'duel-finish' && event.data.payload) {
+    const p = event.data.payload
+    const players = loadDuelPlayers()
+    const mode = p.mode === 'duel-seed' ? 'duel-seed' : 'duel-local'
+    const p1Name = typeof p.p1Name === 'string' && p.p1Name.trim() ? p.p1Name.trim() : players.p1
+    const p2Name = typeof p.p2Name === 'string' && p.p2Name.trim() ? p.p2Name.trim() : players.p2
+    const p1Score = typeof p.p1Score === 'number' ? p.p1Score : 0
+    const p2Score = typeof p.p2Score === 'number' ? p.p2Score : 0
+    const winner = parseDuelWinner(p.winner)
+
+    recordDuelMatch({
+      gameId: game.value.id,
+      gameTitle: game.value.title,
+      mode,
+      p1Name,
+      p2Name,
+      p1Score,
+      p2Score,
+      winner,
+    })
+
+    const verdict =
+      winner === 'draw' ? '双方打成平手！' : `${winner === 'p1' ? p1Name : p2Name} 获胜！`
+    toast.success(`对战已记录：${verdict}`)
+    return
+  }
+
+  if (event.data.type === 'duel-share' && event.data.payload) {
+    const code = typeof event.data.payload.challengeCode === 'string'
+      ? event.data.payload.challengeCode.trim()
+      : ''
+    if (!code) return
+    const shareUrl = `${window.location.origin}/games/${game.value.slug}?mode=duel-seed&challenge=${encodeURIComponent(code)}`
+    void copyShareUrl(shareUrl).then((ok) => {
+      if (ok) {
+        toast.success('好友同局挑战链接已复制，发给好友即可应战！')
+      } else {
+        toast.info(`挑战码：${code}`)
+      }
+    })
+  }
 }
 
 watch(
-  () => game.value?.entryUrl,
-  (entryUrl) => {
-    if (entryUrl) startLoadGuard()
+  iframeSrc,
+  (src) => {
+    if (src) startLoadGuard()
     else clearLoadTimer()
   },
   { immediate: true },
@@ -145,7 +259,8 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="flex h-dvh flex-col overflow-hidden"
-    :class="isImmersive ? 'fixed inset-0 z-50 bg-[#9ee095]' : ''"
+    :class="isImmersive ? 'fixed inset-0 z-50' : ''"
+    :style="isImmersive ? { backgroundColor: stageThemeColor } : undefined"
   >
     <!-- 顶部轻量操作栏：合并状态栏安全区，避免露出主站底纹；沉浸全屏时自动隐藏 -->
     <header
@@ -168,6 +283,32 @@ onBeforeUnmount(() => {
         </h1>
 
         <div class="flex shrink-0 items-center gap-1">
+          <!-- 多人游戏快捷单人 / 双人切换 -->
+          <div
+            v-if="game && game.supportsMultiplayer"
+            class="mr-0.5 flex items-center overflow-hidden rounded-md border border-rule bg-paper-sunk"
+            role="group"
+            aria-label="切换单人或双人对战模式"
+          >
+            <button
+              type="button"
+              class="px-2 py-1 font-mono text-[0.6875rem] leading-none transition-colors"
+              :class="activeMode === 'solo' ? 'bg-ink text-paper' : 'text-ink-soft hover:text-ink'"
+              @click="switchMode('solo')"
+            >
+              单人
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center gap-0.5 px-2 py-1 font-mono text-[0.6875rem] leading-none transition-colors"
+              :class="activeMode !== 'solo' ? 'bg-ink text-paper' : 'text-ink-soft hover:text-ink'"
+              @click="switchMode('duel-local')"
+            >
+              <Swords :size="10" aria-hidden="true" />
+              双人
+            </button>
+          </div>
+
           <button
             v-if="game"
             type="button"
@@ -225,12 +366,13 @@ onBeforeUnmount(() => {
     >
       <div
         ref="stageContainerEl"
-        class="relative h-full w-full overflow-hidden bg-[#9ee095]"
+        class="relative h-full w-full overflow-hidden"
         :class="
           isFullscreen
             ? 'h-full w-full'
             : 'sm:h-full sm:max-h-[868px] sm:w-auto sm:max-w-full sm:aspect-[9/16] sm:border-2 sm:border-ink sm:bg-ink sm:shadow-xl'
         "
+        :style="{ backgroundColor: stageThemeColor }"
         data-game-stage
       >
         <!-- 全屏态悬浮退出按钮：贴靠右侧边缘空白区，不遮挡顶部 HUD、棋盘与底部道具键 -->
@@ -269,7 +411,7 @@ onBeforeUnmount(() => {
               重新加载
             </Button>
             <Button as-child variant="outline" size="default" class="w-full">
-              <a :href="game.entryUrl" target="_blank" rel="noopener noreferrer">
+              <a :href="iframeSrc" target="_blank" rel="noopener noreferrer">
                 <ExternalLink :size="14" aria-hidden="true" />
                 新窗口打开
               </a>
@@ -279,8 +421,8 @@ onBeforeUnmount(() => {
 
         <!-- 同源沙箱 iframe：保留脚本、同源本地存档、WebGL 与音频解锁 -->
         <iframe
-          :key="`${game.id}-${iframeKey}`"
-          :src="game.entryUrl"
+          :key="`${game.id}-${activeMode}-${challengeCode ?? ''}-${iframeKey}`"
+          :src="iframeSrc"
           :title="game.title"
           class="block h-full w-full border-0 bg-transparent"
           sandbox="allow-scripts allow-same-origin"
