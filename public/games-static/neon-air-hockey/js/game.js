@@ -27,6 +27,7 @@
     btnRestart: document.getElementById('btn-restart'),
     labelP1: document.getElementById('label-p1'),
     labelP2: document.getElementById('label-p2'),
+    hudP2: document.querySelector('.hud-p2'),
     buffP1: document.getElementById('buff-p1'),
     buffP2: document.getElementById('buff-p2'),
     centerBanner: document.getElementById('center-banner'),
@@ -61,6 +62,7 @@
   let matchOver = false;
   let pauseTimer = 0;
   let shakeTimer = 0;
+  let goalFlash = { color: '#38bdf8', alpha: 0 };
   let lastTs = 0;
 
   const p1 = {
@@ -210,16 +212,22 @@
           ? 'AI 球王'
           : 'AI 高手';
     dom.labelP2.textContent = `${p2Title} · ${p2Score}`;
+    if (dom.hudP2) {
+      dom.hudP2.classList.toggle('face-flip', isTwoPlayer);
+    }
+    syncBuffChips();
   }
 
   function syncBuffChips() {
     const p1Text = [];
+    if (!matchOver && p1Score === WIN_SCORE - 1) p1Text.push('🔥 赛点');
     if (p1.bigTimer > 0) p1Text.push(`🛡️巨拍 ${Math.ceil(p1.bigTimer)}s`);
     if (p1.wideGoalTimer > 0) p1Text.push(`⚠️宽门 ${Math.ceil(p1.wideGoalTimer)}s`);
     dom.buffP1.textContent = p1Text.join(' ');
     dom.buffP1.classList.toggle('hidden', p1Text.length === 0);
 
     const p2Text = [];
+    if (!matchOver && p2Score === WIN_SCORE - 1) p2Text.push('🔥 赛点');
     if (p2.bigTimer > 0) p2Text.push(`🛡️巨拍 ${Math.ceil(p2.bigTimer)}s`);
     if (p2.wideGoalTimer > 0) p2Text.push(`⚠️宽门 ${Math.ceil(p2.wideGoalTimer)}s`);
     dom.buffP2.textContent = p2Text.join(' ');
@@ -254,6 +262,7 @@
     syncTopBarUI();
     audio.playGoal();
     shakeTimer = 0.35;
+    goalFlash = { color: scorer === 'p1' ? '#fb7185' : '#38bdf8', alpha: 0.42 };
     spawnSparks(puck.x, scorer === 'p1' ? PAD + 8 : H - PAD - 8, scorer === 'p1' ? '#fb7185' : '#38bdf8', 26, 1.3);
     spawnRing(puck.x, scorer === 'p1' ? PAD + 8 : H - PAD - 8, scorer === 'p1' ? '#fb7185' : '#38bdf8', 110);
 
@@ -673,6 +682,9 @@
   }
 
   function updateFx(dt) {
+    if (goalFlash.alpha > 0) {
+      goalFlash.alpha = Math.max(0, goalFlash.alpha - dt * 1.15);
+    }
     for (let i = sparks.length - 1; i >= 0; i -= 1) {
       const sp = sparks[i];
       sp.life -= dt;
@@ -715,6 +727,15 @@
     ctx.arc(m.x - m.r * 0.12, m.y - m.r * 0.12, m.r * 0.16, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(255,255,255,0.65)';
     ctx.fill();
+    // Goal flash overlay
+    if (goalFlash.alpha > 0.01) {
+      ctx.save();
+      ctx.fillStyle = goalFlash.color;
+      ctx.globalAlpha = goalFlash.alpha;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+
     ctx.restore();
   }
 
@@ -739,14 +760,20 @@
       ctx.beginPath(); ctx.moveTo(PAD, gy); ctx.lineTo(W - PAD, gy); ctx.stroke();
     }
 
-    // Giant watermark scoreboard on ice
+    // Giant watermark scoreboard on ice (top half rotated 180° in 2P face-to-face mode!)
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `900 ${Math.round(Math.min(W, H) * 0.19)}px sans-serif`;
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
-    ctx.fillText(String(p2Score), W * 0.5, H * 0.31);
-    ctx.fillStyle = 'rgba(251, 113, 133, 0.12)';
+
+    ctx.save();
+    ctx.translate(W * 0.5, H * 0.31);
+    if (isTwoPlayer) ctx.rotate(Math.PI);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.fillText(String(p2Score), 0, 0);
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(251, 113, 133, 0.14)';
     ctx.fillText(String(p1Score), W * 0.5, H * 0.69);
     ctx.restore();
 
@@ -811,6 +838,24 @@
     ctx.strokeStyle = 'rgba(251, 113, 133, 0.45)';
     ctx.beginPath();
     ctx.arc(W * 0.5, H - PAD, p1GoalHalf, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Goal laser glow pulse at both goal mouths
+    const laserPulse = 0.32 + Math.sin(performance.now() * 0.006) * 0.16;
+    ctx.save();
+    ctx.lineWidth = 3;
+    ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = `rgba(56, 189, 248, ${laserPulse.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.moveTo(W * 0.5 - p2GoalHalf, PAD);
+    ctx.lineTo(W * 0.5 + p2GoalHalf, PAD);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(251, 113, 133, ${laserPulse.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.moveTo(W * 0.5 - p1GoalHalf, H - PAD);
+    ctx.lineTo(W * 0.5 + p1GoalHalf, H - PAD);
     ctx.stroke();
     ctx.restore();
 
@@ -895,6 +940,15 @@
       ctx.beginPath();
       ctx.arc(sp.x, sp.y, sp.size, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+    }
+
+    // Goal flash overlay
+    if (goalFlash.alpha > 0.01) {
+      ctx.save();
+      ctx.fillStyle = goalFlash.color;
+      ctx.globalAlpha = goalFlash.alpha;
+      ctx.fillRect(0, 0, W, H);
       ctx.restore();
     }
 
