@@ -21,6 +21,11 @@ import {
   saveDuelPlayers,
   summarizeDuelRecord,
 } from '@/lib/game-duel'
+import {
+  GAME_ASSET_MANIFEST,
+  resetPrefetchCacheForTest,
+  scheduleIdleGamePrefetch,
+} from '@/lib/game-prefetch'
 import { useSessionStore } from '@/stores/session'
 import ArcadeView from '@/views/ArcadeView.vue'
 import GamePlayView from '@/views/GamePlayView.vue'
@@ -78,6 +83,14 @@ describe('小游戏配置注册表', () => {
         gameId: 'sheep-stack',
         type: 'duel-share',
         payload: { challengeCode: 'SB1.abc' },
+      }),
+    ).toBe(true)
+    expect(
+      isMinigameBridgeEvent({
+        source: 'shibei-minigame',
+        gameId: 'ebike-parking-jam',
+        type: 'error',
+        payload: { message: 'webgl failed' },
       }),
     ).toBe(true)
     expect(isMinigameBridgeEvent({ source: 'other', gameId: 'x', type: 'ready' })).toBe(false)
@@ -245,7 +258,7 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     expect(router.currentRoute.value.query.challenge).toBe(code)
   })
 
-  test('预备电驴后进入同一场景，收到 ready 再揭开遮罩，返回大厅释放原场景', async () => {
+  test('预备电驴后进入同一场景，收到 ready 再揭开遮罩；重开不再依赖旧预备态，返回大厅释放原场景', async () => {
     const router = makeRouter()
     await router.push('/games')
     const wrapper = mount(ArcadeView, { global: { plugins: [router] } })
@@ -254,6 +267,7 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     const frame = wrapper.get('iframe')
     expect(frame.attributes('data-preparing')).toBeDefined()
     const src = frame.attributes('src')
+    expect(src).toBe('/games-static/ebike-parking-jam/index.html')
     await frame.trigger('load')
     await router.push('/games/ebike-parking-jam')
     expect(wrapper.get('iframe').element).toBe(frame.element)
@@ -266,9 +280,58 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     }))
     await flushPromises()
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    await wrapper.find('button[aria-label="刷新重开"]').trigger('click')
+    expect(wrapper.find('[role="status"]').exists()).toBe(true)
+    await wrapper.get('iframe').trigger('load')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
     await router.push('/games')
     expect(wrapper.find('iframe').exists()).toBe(false)
     wrapper.unmount()
+  })
+
+  test('预备阶段发生初始化错误时立即释放隐藏 iframe，点击进入不再卡死遮罩', async () => {
+    const router = makeRouter()
+    await router.push('/games')
+    const wrapper = mount(ArcadeView, { global: { plugins: [router] } })
+    wrapper.getComponent(GamesView).vm.$emit('prepareEbike')
+    await flushPromises()
+    expect(wrapper.find('iframe').exists()).toBe(true)
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: window.location.origin,
+      data: { source: 'shibei-minigame', gameId: 'ebike-parking-jam', type: 'error' },
+    }))
+    await flushPromises()
+    expect(wrapper.find('iframe').exists()).toBe(false)
+    await router.push('/games/ebike-parking-jam')
+    await flushPromises()
+    const freshFrame = wrapper.get('iframe')
+    await freshFrame.trigger('load')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  test('大厅空闲预取先取轻量游戏，无 navigator.connection（如 iOS Safari）时仍可预取 3D 静态包且不建隐藏 iframe', () => {
+    vi.useFakeTimers()
+    resetPrefetchCacheForTest()
+    document.head.querySelectorAll('link[rel="prefetch"]').forEach((el) => el.remove())
+    const origConn = Object.getOwnPropertyDescriptor(navigator, 'connection')
+    Object.defineProperty(navigator, 'connection', { configurable: true, value: undefined })
+    try {
+      const cancel = scheduleIdleGamePrefetch()
+      expect(document.head.querySelectorAll('link[rel="prefetch"]')).toHaveLength(0)
+      vi.advanceTimersByTime(350)
+      const hrefs = [...document.head.querySelectorAll('link[rel="prefetch"]')].map((el) =>
+        el.getAttribute('href'),
+      )
+      expect(hrefs[0]).toBe(GAME_ASSET_MANIFEST['fruit-merge']![0])
+      expect(hrefs).toContain('/games-static/ebike-parking-jam/lib/three.min.js')
+      cancel?.()
+    } finally {
+      if (origConn) Object.defineProperty(navigator, 'connection', origConn)
+      else Reflect.deleteProperty(navigator, 'connection')
+      document.head.querySelectorAll('link[rel="prefetch"]').forEach((el) => el.remove())
+      vi.useRealTimers()
+    }
   })
 
   test('游玩页挂载同源 iframe 并支持加载完成、重开与沉浸全屏', async () => {

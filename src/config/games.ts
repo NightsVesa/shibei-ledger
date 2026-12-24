@@ -37,6 +37,7 @@ export interface MinigameConfig {
 
 export type MinigameBridgeEventType =
   | 'ready'
+  | 'error'
   | 'level-clear'
   | 'score-update'
   | 'request-exit'
@@ -45,6 +46,7 @@ export type MinigameBridgeEventType =
 
 const BRIDGE_EVENT_TYPES: readonly MinigameBridgeEventType[] = [
   'ready',
+  'error',
   'level-clear',
   'score-update',
   'request-exit',
@@ -92,7 +94,7 @@ export const MINIGAMES: readonly MinigameConfig[] = [
     aspectRatio: '9/16',
     status: 'available',
     controlsHint: '点车出库 · 3 辆同色自动消除发车 · 底部 4 颗道具支持洗牌、挪出、撤回与扩位',
-    version: 'v9',
+    version: 'v12',
     modes: ['solo'],
     supportsMultiplayer: false,
     themeColor: '#9ee095',

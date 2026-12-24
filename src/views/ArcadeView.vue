@@ -13,13 +13,19 @@ watch(inHall, () => { preparing.value = false })
 
 <template>
   <div>
-    <GamesView v-if="inHall" :preparing-ebike="preparing" @prepare-ebike="preparing = true" />
+    <GamesView
+      v-if="inHall"
+      :preparing-ebike="preparing"
+      @prepare-ebike="preparing = true"
+      @cancel-prepare="preparing = false"
+    />
     <GamePlayView
       v-if="preparing || !inHall"
       :key="inHall ? 'ebike-parking-jam' : String(route.params.slug)"
       :preparing="inHall"
       :inert="inHall"
       :class="{ 'invisible fixed inset-0 pointer-events-none': inHall }"
+      @prepare-failed="preparing = false"
     />
   </div>
 </template>

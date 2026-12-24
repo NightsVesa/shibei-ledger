@@ -47,7 +47,7 @@ import { useSessionStore } from '@/stores/session'
 type HallFilter = 'all' | 'duel' | 'solo'
 
 const props = defineProps<{ preparingEbike?: boolean }>()
-const emit = defineEmits<{ prepareEbike: [] }>()
+const emit = defineEmits<{ prepareEbike: []; cancelPrepare: [] }>()
 const session = useSessionStore()
 const ledger = useLedgerStore()
 const duels = useGameDuelsStore()
@@ -242,6 +242,12 @@ watch(
   { immediate: true },
 )
 
+watch(activeFilter, (filter) => {
+  if (filter === 'duel' && props.preparingEbike) {
+    emit('cancelPrepare')
+  }
+})
+
 function warmCard(slug: string) {
   if (props.preparingEbike && slug === 'ebike-parking-jam') return
   prefetchGameAssets(slug)
@@ -250,9 +256,7 @@ function warmCard(slug: string) {
 let cancelIdlePrefetch: (() => void) | undefined
 onBeforeUnmount(() => cancelIdlePrefetch?.())
 onMounted(() => {
-  cancelIdlePrefetch = scheduleIdleGamePrefetch(() => {
-    if (activeFilter.value !== 'duel') emit('prepareEbike')
-  })
+  cancelIdlePrefetch = scheduleIdleGamePrefetch()
   if (session.status === 'unknown') {
     void session.refresh()
   }

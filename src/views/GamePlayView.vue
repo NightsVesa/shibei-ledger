@@ -28,6 +28,7 @@ import { useLedgerStore } from '@/stores/ledger'
 import { useSessionStore } from '@/stores/session'
 
 const props = defineProps<{ preparing?: boolean }>()
+const emit = defineEmits<{ prepareFailed: [] }>()
 const route = useRoute()
 const router = useRouter()
 const session = useSessionStore()
@@ -105,12 +106,9 @@ const duelBannerText = computed(() => {
   return `${duel.challengerName}(${cText}) VS ${duel.opponentName}(${oText})`
 })
 
-// 预备时绕开旧版 SW 中尚不支持暂停的入口，点击后必须保持同一 URL。
-const preparedEntry = props.preparing
 const iframeSrc = computed(() => {
   const current = game.value
   if (!current) return ''
-  if (preparedEntry && !duelId.value && !challengeCode.value) return current.entryUrl + '?v=12'
   if (duelId.value && duelLoading.value && !activeDuel.value) return ''
   return buildMinigameEntryUrl(current, {
     mode: activeMode.value,
@@ -128,6 +126,8 @@ const stageContainerEl = ref<HTMLElement | null>(null)
 const iframeKey = ref(0)
 const loading = ref(true)
 const loadError = ref<string | null>(null)
+const waitPreparedReady = ref(false)
+const preparedFailed = ref(false)
 const isNativeFullscreen = ref(false)
 const isImmersive = ref(false)
 const lastBridgeEvent = ref<MinigameBridgeEvent | null>(null)
@@ -213,20 +213,28 @@ function startLoadGuard(): void {
 }
 
 function handleIframeLoad(): void {
-  // 预备页会分批构建 3D 场景，收到 ready 前不能移除遮罩。
-  if (preparedEntry) return
+  // 预备态或正复用预备页时，等待游戏确认可见首帧就绪再揭开遮罩。
+  if (props.preparing || waitPreparedReady.value) return
   clearLoadTimer()
   loading.value = false
   loadError.value = null
 }
 
 function handleIframeError(): void {
+  if (props.preparing) {
+    preparedFailed.value = true
+    emit('prepareFailed')
+    return
+  }
+  waitPreparedReady.value = false
   clearLoadTimer()
   loading.value = false
   loadError.value = '游戏静态资源加载失败，请检查网络连接后重试。'
 }
 
 function reloadGame(): void {
+  waitPreparedReady.value = false
+  preparedFailed.value = false
   iframeKey.value += 1
   startLoadGuard()
 }
@@ -306,13 +314,28 @@ async function copyShareUrl(url: string): Promise<boolean> {
  * 同源 postMessage 桥接监听：接收游戏内双人对战结算、挑战码分享与退出请求。
  */
 function handleWindowMessage(event: MessageEvent): void {
-  if (props.preparing) return
   if (event.origin !== window.location.origin) return
   if (!isMinigameBridgeEvent(event.data)) return
   if (!game.value || event.data.gameId !== game.value.id) return
+
+  if (event.data.type === 'error') {
+    if (props.preparing) {
+      preparedFailed.value = true
+      emit('prepareFailed')
+      return
+    }
+    waitPreparedReady.value = false
+    clearLoadTimer()
+    loading.value = false
+    loadError.value = '游戏画面初始化失败，请点击重新加载重试。'
+    return
+  }
+
+  if (props.preparing) return
   lastBridgeEvent.value = event.data
 
   if (event.data.type === 'ready') {
+    waitPreparedReady.value = false
     clearLoadTimer()
     loading.value = false
     loadError.value = null
@@ -407,6 +430,26 @@ watch(
   () => {
     activeDuel.value = null
     startDuelPoll()
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.preparing,
+  (isPreparing, wasPreparing) => {
+    if (isPreparing) {
+      waitPreparedReady.value = true
+      preparedFailed.value = false
+      return
+    }
+    if (wasPreparing && preparedFailed.value) {
+      preparedFailed.value = false
+      waitPreparedReady.value = false
+      iframeKey.value += 1
+    }
+    if (session.authenticated && ledger.activeMembers.length === 0) {
+      void ledger.ensure()
+    }
   },
   { immediate: true },
 )
