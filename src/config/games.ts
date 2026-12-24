@@ -83,7 +83,7 @@ export const MINIGAMES: readonly MinigameConfig[] = [
     id: 'ebike-parking-jam',
     slug: 'ebike-parking-jam',
     title: '电驴抢车位 3D',
-    subtitle: '挪车爱消除 · 早高峰沙盘',
+    subtitle: '挪车解堵，凑齐三辆同色车',
     description:
       '点击前方畅通的电动车驶入充电位，凑齐 3 辆同色满电发车送走乘客，合理使用道具突破早高峰拥堵。',
     category: 'puzzle',
@@ -103,7 +103,7 @@ export const MINIGAMES: readonly MinigameConfig[] = [
     id: 'fruit-merge',
     slug: 'fruit-merge',
     title: '合成大西瓜 · 爆爽版',
-    subtitle: '物理合成 · 抖音现象级经典',
+    subtitle: '投下水果，合出大西瓜',
     description:
       '拖动瞄准投放 Q 弹水果，相同水果碰撞瞬间合体升级，连合暴击冲刺金冠大西瓜，支持摇一摇与清小果道具。',
     category: 'merge',
@@ -124,7 +124,7 @@ export const MINIGAMES: readonly MinigameConfig[] = [
     id: 'sheep-stack',
     slug: 'sheep-stack',
     title: '羊羊叠叠乐',
-    subtitle: '多层堆叠三消 · 脑洞闯关',
+    subtitle: '找出三张同款，清空牌堆',
     description:
       '从层层叠压的牧场方块中挑出亮面卡牌送入卡槽，凑齐 3 张同款秒速爆消，善用移出、撤回与洗牌杀出重围。',
     category: 'puzzle',
@@ -145,7 +145,7 @@ export const MINIGAMES: readonly MinigameConfig[] = [
     id: 'neon-air-hockey',
     slug: 'neon-air-hockey',
     title: '霓虹冰球大作战',
-    subtitle: '面对面多点触控 · 极速对抗',
+    subtitle: '拖动球拍，先得 7 分获胜',
     description:
       '手机平放桌面即可双人面对面搓屏激战！真实弹射物理、拖尾火花与随机狂欢道具，先攻入 7 球加冕桌面球王。',
     category: 'arcade',

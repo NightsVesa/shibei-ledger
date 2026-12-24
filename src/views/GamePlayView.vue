@@ -5,6 +5,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import type { GameDuelDto } from '@shared/contracts'
+import GameArtwork from '@/components/GameArtwork.vue'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
 import ReceiptRule from '@/components/receipt/ReceiptRule.vue'
 import { Button } from '@/components/ui/button'
@@ -437,19 +438,19 @@ onBeforeUnmount(() => {
     <!-- 顶部轻量操作栏：合并状态栏安全区，避免露出主站底纹；沉浸全屏时自动隐藏 -->
     <header
       v-if="!isImmersive"
-      class="shrink-0 border-b border-rule bg-paper/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] backdrop-blur-xs"
+      class="shrink-0 border-b border-rule bg-paper pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
     >
-      <div class="flex h-11 items-center justify-between gap-2 px-3">
+      <div class="mx-auto flex h-12 max-w-[54rem] items-center justify-between gap-1 px-2 sm:px-4">
         <RouterLink
           :to="{ name: 'games' }"
-          class="inline-flex min-h-9 shrink-0 items-center gap-1 text-[0.8125rem] text-ink-soft transition-colors hover:text-ink active:text-ink"
+          class="inline-flex min-h-9 min-w-8 shrink-0 items-center gap-1 text-[0.8125rem] text-ink-soft transition-colors hover:text-ink active:text-ink"
         >
           <ArrowLeft :size="15" :stroke-width="2" aria-hidden="true" />
-          <span>大厅</span>
+          <span class="max-[370px]:sr-only">大厅</span>
         </RouterLink>
 
         <h1
-          class="min-w-0 truncate font-mono text-[0.9375rem] leading-none font-medium tracking-[0.06em] text-ink"
+          class="min-w-0 truncate text-sm font-semibold text-ink max-[370px]:text-xs sm:text-base"
         >
           {{ game ? game.title : '未找到小游戏' }}
         </h1>
@@ -464,7 +465,8 @@ onBeforeUnmount(() => {
           >
             <button
               type="button"
-              class="px-2 py-1 font-mono text-[0.6875rem] leading-none transition-colors"
+              class="min-h-8 px-2 text-xs transition-colors max-[370px]:px-1"
+              :aria-pressed="activeMode === 'solo'"
               :class="activeMode === 'solo' ? 'bg-ink text-paper' : 'text-ink-soft hover:text-ink'"
               @click="switchMode('solo')"
             >
@@ -472,7 +474,8 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="inline-flex items-center gap-0.5 px-2 py-1 font-mono text-[0.6875rem] leading-none transition-colors"
+              class="inline-flex min-h-8 items-center gap-0.5 px-2 text-xs transition-colors max-[370px]:px-1"
+              :aria-pressed="activeMode !== 'solo'"
               :class="activeMode !== 'solo' ? 'bg-ink text-paper' : 'text-ink-soft hover:text-ink'"
               @click="switchMode('duel-local')"
             >
@@ -555,7 +558,7 @@ onBeforeUnmount(() => {
         :class="
           isFullscreen
             ? 'h-full w-full'
-            : 'sm:h-full sm:max-h-[868px] sm:w-auto sm:max-w-full sm:aspect-[9/16] sm:border-2 sm:border-ink sm:bg-ink sm:shadow-xl'
+            : 'sm:h-full sm:max-h-[868px] sm:w-auto sm:max-w-full sm:aspect-[9/16] sm:rounded-2xl sm:ring-1 sm:ring-ink/20 sm:shadow-xl'
         "
         :style="{ backgroundColor: stageThemeColor }"
         data-game-stage
@@ -578,9 +581,13 @@ onBeforeUnmount(() => {
           role="status"
           aria-live="polite"
         >
-          <LoaderCircle :size="24" :stroke-width="2" class="animate-spin text-ink" aria-hidden="true" />
-          <p class="font-mono text-[0.875rem] font-medium text-ink">正在载入 {{ game.title }}…</p>
-          <p class="machine max-w-[18rem] leading-relaxed">{{ game.controlsHint }}</p>
+          <GameArtwork :slug="game.slug" class="size-24 rounded-3xl" />
+          <p class="text-lg font-semibold text-ink">{{ game.title }}</p>
+          <p class="max-w-[18rem] text-sm leading-relaxed text-ink-soft">{{ game.subtitle }}</p>
+          <span class="mt-3 inline-flex items-center gap-2 text-xs text-ink-soft">
+            <LoaderCircle :size="16" class="motion-safe:animate-spin" aria-hidden="true" />
+            {{ iframeSrc ? '正在载入游戏' : '正在同步对局' }}
+          </span>
         </div>
 
         <!-- 失败兜底提示 -->

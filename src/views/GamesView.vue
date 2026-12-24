@@ -3,10 +3,10 @@
 import {
   ArrowLeft,
   BellRing,
+  ChevronDown,
   Clock,
   Gamepad2,
   Play,
-  Sparkles,
   Swords,
   Trash2,
   Trophy,
@@ -18,8 +18,8 @@ import { RouterLink, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import type { GameDuelDto } from '@shared/contracts'
 import type { GameDuelMode, MultiplayerGameSlug } from '@shared/domain'
+import GameArtwork from '@/components/GameArtwork.vue'
 import ReceiptFoot from '@/components/receipt/ReceiptFoot.vue'
-import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
 import ReceiptRule from '@/components/receipt/ReceiptRule.vue'
 import { Button } from '@/components/ui/button'
@@ -60,8 +60,16 @@ const selectedOpponentId = ref<string | null>(null)
 const sendingSlug = ref<string | null>(null)
 const respondingDuelId = ref<string | null>(null)
 
-const availableCount = computed(() => getAvailableMinigames().length)
-const multiplayerCount = computed(() => getMultiplayerMinigames().length)
+const availableCount = getAvailableMinigames().length
+const multiplayerCount = getMultiplayerMinigames().length
+const filters = [
+  { id: 'all', label: '全部', count: availableCount },
+  { id: 'duel', label: '双人对战', count: multiplayerCount },
+  { id: 'solo', label: '单人休闲', count: MINIGAMES.filter(game => game.modes.includes('solo')).length },
+] as const
+const progress = new Map(MINIGAMES.map(game => [game.id, readProgressLabel(game)]))
+const expandedGame = ref<string | null>(null)
+const hasDuel = computed(() => Boolean(duels.incoming.length || duels.outgoing.length || duels.active.length))
 const duelSummary = computed(() => summarizeDuelRecord(duelHistory.value))
 const recentMatches = computed(() => duelHistory.value.slice(0, 5))
 
@@ -246,105 +254,48 @@ onMounted(() => {
   <div
     class="min-h-dvh px-[max(0.75rem,env(safe-area-inset-left),env(safe-area-inset-right))] pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))]"
   >
-    <div class="mx-auto w-full max-w-[25rem] sm:max-w-[34rem]">
-      <header class="mb-3 flex items-center justify-between gap-3 px-2">
-        <RouterLink
-          :to="backTarget"
-          class="counter-ink flex min-h-8 items-center gap-1.5 text-[0.8125rem] text-ink-soft transition-colors hover:text-ink"
-        >
-          <ArrowLeft :size="15" :stroke-width="2" aria-hidden="true" />
-          <span>{{ backLabel }}</span>
+    <div class="mx-auto w-full max-w-[32rem] md:max-w-[54rem]">
+      <header class="mb-3 flex items-center justify-between px-1">
+        <RouterLink :to="backTarget" class="counter-ink inline-flex min-h-8 items-center gap-1 text-sm">
+          <ArrowLeft :size="16" aria-hidden="true" />
+          {{ backLabel }}
         </RouterLink>
-        <h1 class="counter-ink font-mono text-[0.9375rem] leading-none font-medium tracking-[0.06em] text-ink">
-          小游戏
-        </h1>
+        <span class="counter-ink font-mono text-xs tracking-widest">SHIBEI / ARCADE</span>
       </header>
 
-      <div class="space-y-6">
-        <!-- 大厅导览小票 -->
-        <ReceiptPaper>
-          <ReceiptHead
-            title="拾贝游乐厅"
-            subtitle="记账间隙 · 单人摸鱼 & 双人成员对战"
-            code="ARCADE NO.02"
-            align="between"
-          />
-
-          <div class="mt-3">
-            <ReceiptRule variant="perf" />
+      <ReceiptPaper>
+        <div class="flex items-center gap-3">
+          <span class="arcade-stamp" aria-hidden="true"><Gamepad2 :size="31" /></span>
+          <div class="flex-1">
+            <h1 class="text-[1.5rem] leading-tight font-bold tracking-wide text-ink">拾贝游乐厅</h1>
+            <p class="mt-1 text-xs text-ink-soft">{{ availableCount }} 款游戏 · {{ multiplayerCount }} 款可双人玩</p>
           </div>
-
-          <div class="flex flex-wrap items-center justify-between gap-2 pt-3">
-            <span class="inline-flex items-center gap-1.5 text-[0.8125rem] text-ink-soft">
-              <Gamepad2 :size="15" :stroke-width="1.75" aria-hidden="true" />
-              已上线 {{ availableCount }} 款 · {{ multiplayerCount }} 款支持双人对战
+          <span class="ticket-code" aria-hidden="true"></span>
+        </div>
+        <div class="my-3"><ReceiptRule variant="perf" /></div>
+        <div class="grid grid-cols-3 gap-1 rounded-xl bg-paper-sunk p-1" role="tablist" aria-label="游戏模式筛选">
+          <button
+            v-for="filter in filters"
+            :key="filter.id"
+            type="button"
+            role="tab"
+            :aria-selected="activeFilter === filter.id"
+            class="min-h-10 rounded-lg text-[0.8125rem] font-medium transition-colors aria-selected:bg-ink aria-selected:text-paper"
+            :class="activeFilter === filter.id ? '' : 'text-ink-soft hover:text-ink'"
+            @click="activeFilter = filter.id"
+          >
+            {{ filter.label }} <span class="ml-0.5 font-mono text-xs">{{ filter.count }}</span>
+          </button>
+        </div>
+        <details class="group mt-2" :open="hasDuel" data-duel-console>
+          <summary class="flex min-h-10 cursor-pointer list-none items-center gap-2 text-[0.8125rem] text-ink">
+            <Users :size="16" aria-hidden="true" />
+            <span class="font-semibold">{{ isDualMemberReady ? '双人记账成员对战台' : '双人对战台' }}</span>
+            <span class="ml-auto text-xs text-ink-soft">
+              {{ hasDuel ? '查看对局' : '挑战码 · 战绩' }}
             </span>
-            <span class="machine">{{ isDualMemberReady ? '双人成员已绑定' : '本地存档' }}</span>
-          </div>
-
-          <!-- 模式筛选切换 -->
-          <div class="mt-3 grid grid-cols-3 gap-1.5" role="tablist" aria-label="游戏模式筛选">
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="activeFilter === 'all'"
-              class="min-h-8 whitespace-nowrap border px-1.5 font-mono text-[0.6875rem] transition-colors sm:text-[0.75rem]"
-              :class="
-                activeFilter === 'all'
-                  ? 'border-ink bg-ink text-paper'
-                  : 'border-rule bg-paper-sunk text-ink-soft hover:text-ink'
-              "
-              @click="activeFilter = 'all'"
-            >
-              全部 ({{ availableCount }})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="activeFilter === 'duel'"
-              class="inline-flex min-h-8 items-center justify-center gap-1 whitespace-nowrap border px-1.5 font-mono text-[0.6875rem] transition-colors sm:text-[0.75rem]"
-              :class="
-                activeFilter === 'duel'
-                  ? 'border-ink bg-ink text-paper'
-                  : 'border-rule bg-paper-sunk text-ink-soft hover:text-ink'
-              "
-              @click="activeFilter = 'duel'"
-            >
-              <Swords :size="11" class="shrink-0" aria-hidden="true" />
-              双人对战 ({{ multiplayerCount }})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="activeFilter === 'solo'"
-              class="min-h-8 whitespace-nowrap border px-1.5 font-mono text-[0.6875rem] transition-colors sm:text-[0.75rem]"
-              :class="
-                activeFilter === 'solo'
-                  ? 'border-ink bg-ink text-paper'
-                  : 'border-rule bg-paper-sunk text-ink-soft hover:text-ink'
-              "
-              @click="activeFilter = 'solo'"
-            >
-              单人休闲 ({{ availableCount }})
-            </button>
-          </div>
-        </ReceiptPaper>
-
-        <!-- 双人对战控制台与战绩小票 -->
-        <ReceiptPaper data-duel-console>
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-1.5">
-              <Users :size="15" :stroke-width="1.8" class="text-ink" aria-hidden="true" />
-              <h2 class="font-mono text-[0.9375rem] font-medium text-ink">
-                {{ isDualMemberReady ? '双人记账成员对战台' : '双人对战台' }}
-              </h2>
-            </div>
-            <span class="machine">{{ isDualMemberReady ? '发起挑战即弹窗提醒' : '同屏面对面 / 同种子 PK' }}</span>
-          </div>
-
-          <div class="mt-3">
-            <ReceiptRule variant="perf" />
-          </div>
+            <ChevronDown :size="15" class="group-open:rotate-180" aria-hidden="true" />
+          </summary>
 
           <!-- 模式 A：已登录双人记账模式 -> 直接绑定账簿两位成员 -->
           <template v-if="isDualMemberReady && currentMember && selectedOpponent">
@@ -595,170 +546,119 @@ onMounted(() => {
               {{ challengeError }}
             </p>
           </div>
-        </ReceiptPaper>
+        </details>
+      </ReceiptPaper>
 
-        <!-- 游戏列表卡片（由配置注册表驱动） -->
-        <div class="space-y-6" data-minigame-list>
-          <ReceiptPaper
-            v-for="(game, index) in filteredGames"
-            :key="game.id"
-            data-minigame-card
-            @pointerenter="prefetchGameAssets(game.slug)"
-            @focusin="prefetchGameAssets(game.slug)"
-          >
-            <div class="flex items-start justify-between gap-3">
-              <div class="min-w-0 flex-1">
-                <p class="machine">NO.{{ String(index + 1).padStart(2, '0') }} · {{ game.version }}</p>
-                <h2 class="mt-1 font-mono text-[1.0625rem] leading-snug font-medium text-ink">
-                  {{ game.title }}
-                </h2>
-                <p class="mt-0.5 text-[0.8125rem] text-ink-soft">{{ game.subtitle }}</p>
-              </div>
-              <div class="flex shrink-0 flex-col items-end gap-1">
-                <span
-                  class="border px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none"
-                  :class="
-                    game.status === 'available'
-                      ? 'border-ink bg-ink text-paper'
-                      : 'border-rule text-ink-faint'
-                  "
+      <div class="mt-5 grid items-start gap-4 md:grid-cols-2" data-minigame-list>
+        <article
+          v-for="game in filteredGames"
+          :key="game.id"
+          class="game-card"
+          data-minigame-card
+          @pointerenter="prefetchGameAssets(game.slug)"
+          @focusin="prefetchGameAssets(game.slug)"
+        >
+          <div class="flex items-center gap-3">
+            <GameArtwork :slug="game.slug" class="game-art" />
+            <div class="min-w-0 flex-1">
+              <div class="flex items-start justify-between gap-1">
+                <h2 class="text-base leading-snug font-bold text-ink">{{ game.title }}</h2>
+                <button
+                  type="button"
+                  class="-mt-1 -mr-1 inline-flex min-h-8 shrink-0 items-center p-1 text-xs text-ink-soft hover:text-ink"
+                  :aria-expanded="expandedGame === game.id"
+                  :aria-label="`${game.title}玩法`"
+                  @click="expandedGame = expandedGame === game.id ? null : game.id"
                 >
-                  {{ game.status === 'available' ? '可游玩' : '筹备中' }}
-                </span>
-                <span
-                  v-if="game.supportsMultiplayer"
-                  class="inline-flex items-center gap-0.5 border border-ink px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-ink"
-                >
-                  <Swords :size="10" aria-hidden="true" />
-                  2P 对战
-                </span>
+                  玩法
+                  <ChevronDown :size="13" :class="{ 'rotate-180': expandedGame === game.id }" aria-hidden="true" />
+                </button>
               </div>
-            </div>
-
-            <div class="mt-3 flex flex-wrap gap-1.5">
-              <span
-                v-for="tag in game.tags"
-                :key="tag"
-                class="border border-rule-soft bg-paper-sunk px-2 py-0.5 font-mono text-[0.6875rem] text-ink-soft"
-              >
-                {{ tag }}
-              </span>
-              <span
-                v-if="readProgressLabel(game) !== null"
-                class="border border-rule px-2 py-0.5 font-mono text-[0.6875rem] text-ink"
-              >
-                {{ readProgressLabel(game) }}
-              </span>
-            </div>
-
-            <div class="mt-3">
-              <ReceiptRule variant="solid" />
-            </div>
-
-            <p class="pt-3 text-[0.875rem] leading-relaxed text-ink">
-              {{ game.description }}
-            </p>
-            <p class="machine mt-2 leading-relaxed">
-              玩法：{{ game.controlsHint }}
-            </p>
-            <p v-if="game.duelDescription" class="mt-1.5 text-[0.75rem] leading-relaxed text-ink-soft">
-              双人：{{ game.duelDescription }}
-            </p>
-
-            <div class="mt-4">
-              <template v-if="game.status === 'available'">
-                <template v-if="game.supportsMultiplayer && isDualMemberReady && selectedOpponent">
-                  <div class="space-y-2">
-                    <Button
-                      type="button"
-                      size="lg"
-                      class="w-full"
-                      :disabled="sendingSlug === game.slug"
-                      data-challenge-member-btn
-                      @click="handleSendChallenge(game)"
-                    >
-                      <Swords :size="15" :stroke-width="2" aria-hidden="true" />
-                      <span>
-                        {{ sendingSlug === game.slug ? '正在发送战书…' : `向 ${selectedOpponent.name} 发起挑战` }}
-                      </span>
-                    </Button>
-                    <div class="grid grid-cols-2 gap-2">
-                      <Button as-child size="default" variant="outline" class="w-full">
-                        <RouterLink :to="{ name: 'game-play', params: { slug: game.slug } }">
-                          <Play :size="14" :stroke-width="2" aria-hidden="true" />
-                          <span>单人游玩</span>
-                        </RouterLink>
-                      </Button>
-                      <Button as-child size="default" variant="outline" class="w-full">
-                        <RouterLink
-                          :to="{
-                            name: 'game-play',
-                            params: { slug: game.slug },
-                            query: { mode: 'duel-local' },
-                          }"
-                        >
-                          <Users :size="14" :stroke-width="2" aria-hidden="true" />
-                          <span>同屏面对面</span>
-                        </RouterLink>
-                      </Button>
-                    </div>
-                  </div>
-                </template>
-                <div v-else-if="game.supportsMultiplayer" class="grid grid-cols-2 gap-2">
-                  <Button as-child size="lg" variant="outline" class="w-full">
-                    <RouterLink :to="{ name: 'game-play', params: { slug: game.slug } }">
-                      <Play :size="15" :stroke-width="2" aria-hidden="true" />
-                      <span>单人游玩</span>
-                    </RouterLink>
-                  </Button>
-                  <Button as-child size="lg" class="w-full">
-                    <RouterLink
-                      :to="{
-                        name: 'game-play',
-                        params: { slug: game.slug },
-                        query: { mode: 'duel-local' },
-                      }"
-                    >
-                      <Swords :size="15" :stroke-width="2" aria-hidden="true" />
-                      <span>双人对战</span>
-                    </RouterLink>
-                  </Button>
-                </div>
-                <Button v-else as-child size="lg" class="w-full">
+              <p class="text-xs leading-relaxed text-ink-soft">{{ progress.get(game.id) ?? game.subtitle }}</p>
+              <div v-if="game.status === 'available'" class="mt-2 flex gap-2">
+                <Button as-child class="h-10 flex-1 gap-1.5 rounded-lg px-2 text-[0.8125rem]">
                   <RouterLink :to="{ name: 'game-play', params: { slug: game.slug } }">
-                    <Play :size="15" :stroke-width="2" aria-hidden="true" />
-                    <span>开始游玩</span>
+                    <Play :size="14" fill="currentColor" aria-hidden="true" />
+                    {{ game.supportsMultiplayer ? '单人' : '开始游玩' }}
                   </RouterLink>
                 </Button>
-              </template>
-              <Button v-else size="lg" variant="outline" class="w-full" disabled>
-                即将上线
-              </Button>
+                <Button v-if="game.supportsMultiplayer" as-child variant="outline" class="h-10 flex-1 gap-1.5 rounded-lg px-2 text-[0.8125rem]">
+                  <RouterLink :to="{ name: 'game-play', params: { slug: game.slug }, query: { mode: 'duel-local' } }">
+                    <Swords :size="15" aria-hidden="true" />
+                    同屏双人
+                  </RouterLink>
+                </Button>
+              </div>
+              <Button v-else class="mt-2 w-full" disabled>即将上线</Button>
             </div>
-          </ReceiptPaper>
-        </div>
-
-        <!-- 预留扩展位 -->
+          </div>
+          <Button
+            v-if="game.status === 'available' && game.supportsMultiplayer && isDualMemberReady && selectedOpponent"
+            type="button"
+            variant="subtle"
+            class="mt-2 w-full"
+            :disabled="sendingSlug === game.slug"
+            data-challenge-member-btn
+            @click="handleSendChallenge(game)"
+          >
+            <Swords :size="15" aria-hidden="true" />
+            <span class="truncate">{{ sendingSlug === game.slug ? '正在发送战书…' : `向 ${selectedOpponent.name} 发起挑战` }}</span>
+          </Button>
+          <div v-if="expandedGame === game.id" class="mt-3 space-y-2 border-t border-dashed border-rule pt-3 text-[0.8125rem] leading-relaxed text-ink-soft">
+            <p class="text-ink">{{ game.description }}</p>
+            <p>{{ game.controlsHint }}</p>
+            <p v-if="game.duelDescription">{{ game.duelDescription }}</p>
+          </div>
+        </article>
+      </div>
+      <div class="mt-5">
         <ReceiptPaper>
-          <div class="flex items-start gap-2.5">
-            <Sparkles :size="16" :stroke-width="1.75" class="mt-0.5 shrink-0 text-ink-faint" aria-hidden="true" />
-            <div class="min-w-0 flex-1">
-              <h2 class="font-mono text-[0.9375rem] font-medium text-ink">更多小游戏敬请期待</h2>
-              <p class="mt-1 text-[0.8125rem] leading-relaxed text-ink-soft">
-                后续将持续上架轻量休闲与双人派对小游戏，所有游戏均独立沙箱运行，不影响主站记账与离线数据。
-              </p>
-            </div>
-          </div>
-
-          <div class="pt-4">
-            <ReceiptFoot
-              code="SHIBEI-ARCADE"
-              greeting="劳逸结合，理性消费"
-              :lines="['双人记账成员可直接互发战书并弹窗提醒应战', '支持跨设备同种子 PK 与手机面对面双人搓屏']"
-            />
-          </div>
+          <ReceiptFoot code="SHIBEI-ARCADE" greeting="更多小游戏敬请期待" />
         </ReceiptPaper>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.arcade-stamp {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  transform: rotate(-9deg);
+  color: #24263e;
+  background: #ffd563;
+  border: 2px solid currentColor;
+  border-radius: 30%;
+  box-shadow: 0 3px currentColor;
+}
+
+.ticket-code {
+  width: 17%;
+  height: 2rem;
+  background: repeating-linear-gradient(to right, var(--ink) 0 2px, transparent 2px 5px, var(--ink) 5px 6px, transparent 6px 8px, var(--ink) 8px 12px, transparent 12px 14px);
+}
+
+.game-card {
+  min-width: 0;
+  padding: 0.875rem;
+  border: 1px solid var(--rule-soft);
+  border-radius: 1rem;
+  background: var(--paper);
+  box-shadow: 0 3px 0 var(--rule), 0 6px 14px rgb(0 0 0 / 0.06);
+}
+
+.game-art {
+  flex: none;
+  width: clamp(4.25rem, 22vw, 6.25rem);
+  border-radius: 22%;
+}
+
+@media (max-width: 359px) {
+  .ticket-code { display: none; }
+  .game-card { padding: 0.625rem; }
+  .game-art { width: 3.5rem; }
+  h2 { font-size: 0.875rem; }
+}
+</style>
