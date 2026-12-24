@@ -3,6 +3,7 @@
 import { RouterView, useRoute } from 'vue-router'
 import { Toaster } from '@/components/ui/sonner'
 import BackgroundActivity from '@/components/BackgroundActivity.vue'
+import GameDuelReminder from '@/components/GameDuelReminder.vue'
 import ThemeBackdrop from '@/components/ThemeBackdrop.vue'
 import { useAppearanceStore } from '@/stores/appearance'
 
@@ -18,6 +19,9 @@ const appearance = useAppearanceStore()
       <component :is="Component" />
     </Transition>
   </RouterView>
+
+  <!-- 全局双人对战邀请提醒弹窗：另一位记账成员发起挑战时实时弹出 -->
+  <GameDuelReminder />
 
   <!-- 提示出现在底部导航之上，避免盖住「记一笔」入口 -->
   <Toaster position="top-center" :offset="12" :duration="2600" />

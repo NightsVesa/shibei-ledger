@@ -315,6 +315,7 @@
     if (isTwoPlayer) {
       kit.postBridge(GAME_ID, 'duel-finish', {
         mode: 'duel-local',
+        duelId: params.duelId || undefined,
         p1Name: params.p1,
         p2Name: params.p2,
         p1Score,

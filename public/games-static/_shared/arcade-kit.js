@@ -109,6 +109,9 @@
         : 'solo';
     const challengeRaw = search.get('challenge') || '';
     const challenge = challengeRaw ? decodeChallenge(challengeRaw) : null;
+    const duelId = (search.get('duelId') || '').trim();
+    const roleRaw = search.get('role');
+    const role = roleRaw === 'challenger' || roleRaw === 'opponent' ? roleRaw : '';
     const p1 = sanitizeName(search.get('p1'), '红方');
     const p2 = sanitizeName(search.get('p2'), '蓝方');
     const seedParam = Number.parseInt(search.get('seed') || '', 10);
@@ -123,6 +126,8 @@
       p1,
       p2,
       seed,
+      duelId,
+      role,
       challenge,
       challengeRaw,
     };

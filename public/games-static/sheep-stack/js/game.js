@@ -552,7 +552,9 @@
       if (activeChallenge) {
         dom.seedRivalText.textContent = `挑战 ${activeChallenge.challenger}（用时 ${activeChallenge.score}s）· 已清 ${pct}%`;
       } else {
-        dom.seedRivalText.textContent = `同局镜像挑战（种子 #${currentSeed % 10000}）· 已清 ${pct}%`;
+        dom.seedRivalText.textContent = params.duelId
+          ? `⚔️ 双人镜像 PK：${params.p1} VS ${params.p2} · 已清 ${pct}%`
+          : `同局镜像挑战（种子 #${currentSeed % 10000}）· 已清 ${pct}%`;
       }
     }
   }
@@ -746,17 +748,33 @@
       } else {
         if (won) audio.playWin();
         else audio.playLose();
-        dom.modalBadge.textContent = '镜像挑战完成';
+        dom.modalBadge.textContent = params.duelId ? '双人成员镜像 PK 完赛' : '镜像挑战完成';
         dom.modalTitle.textContent = won ? `🐑 ${elapsedSec}s 极速清盘！` : '卡槽爆满啦';
-        dom.modalDesc.textContent = won
-          ? '复制下方同局挑战码发给好友，看看谁能更快清空同一副牌！'
-          : '差一点就能清盘，再试一次挑战更快速度吧！';
+        dom.modalDesc.textContent = params.duelId
+          ? '本局成绩已自动上报，等待另一位记账成员完赛后即刻公布胜负！'
+          : won
+            ? '复制下方同局挑战码发给好友，看看谁能更快清空同一副牌！'
+            : '差一点就能清盘，再试一次挑战更快速度吧！';
         renderStats([
           { label: '已消除', value: `${cleared}/${total}` },
           { label: '用时', value: `${elapsedSec}s` },
         ]);
         dom.btnModalPrimary.textContent = '再来一局';
         dom.btnModalSecondary.textContent = '双人同屏竞速';
+
+        if (params.duelId) {
+          const duelScore = won ? Math.max(100, 1000 - elapsedSec * 5) : cleared;
+          kit.postBridge(GAME_ID, 'duel-finish', {
+            mode: 'duel-seed',
+            duelId: params.duelId,
+            p1Name: params.p1,
+            p2Name: params.p2,
+            p1Score: duelScore,
+            p2Score: 0,
+            score: duelScore,
+            winner: 'draw',
+          });
+        }
       }
 
       dom.modal.classList.remove('hidden');
@@ -817,6 +835,7 @@
 
     kit.postBridge(GAME_ID, 'duel-finish', {
       mode: 'duel-local',
+      duelId: params.duelId || undefined,
       p1Name: params.p1,
       p2Name: params.p2,
       p1Score: p1Cleared,

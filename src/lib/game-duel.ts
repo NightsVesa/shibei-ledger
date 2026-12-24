@@ -248,6 +248,9 @@ export interface MinigameEntryUrlOptions {
   mode?: MinigameMode
   players?: DuelPlayers
   challengeCode?: string | null
+  seed?: number | null
+  duelId?: string | null
+  role?: 'challenger' | 'opponent' | null
 }
 
 /**
@@ -260,8 +263,10 @@ export function buildMinigameEntryUrl(
 ): string {
   const mode = options.mode && game.modes.includes(options.mode) ? options.mode : 'solo'
   const challenge = options.challengeCode?.trim() || ''
+  const duelId = options.duelId?.trim() || ''
+  const seed = options.seed && Number.isFinite(options.seed) && options.seed > 0 ? Math.floor(options.seed) : null
 
-  if (mode === 'solo' && !challenge) {
+  if (mode === 'solo' && !challenge && !duelId && !seed) {
     return game.entryUrl
   }
 
@@ -270,6 +275,15 @@ export function buildMinigameEntryUrl(
   if (options.players) {
     params.set('p1', sanitizePlayerName(options.players.p1, DEFAULT_DUEL_PLAYERS.p1))
     params.set('p2', sanitizePlayerName(options.players.p2, DEFAULT_DUEL_PLAYERS.p2))
+  }
+  if (seed) {
+    params.set('seed', String(seed))
+  }
+  if (duelId) {
+    params.set('duelId', duelId)
+  }
+  if (options.role) {
+    params.set('role', options.role)
   }
   if (challenge) {
     params.set('challenge', challenge)

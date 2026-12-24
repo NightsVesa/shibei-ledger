@@ -861,7 +861,9 @@
       const status = diff >= 0 ? `领先 +${diff}` : `追赶中 ${diff}`;
       dom.seedRivalText.textContent = `挑战 ${activeChallenge.challenger}（${activeChallenge.score}分）· ${status}`;
     } else {
-      dom.seedRivalText.textContent = `同种子 90s 计时挑战（种子 #${currentSeed}）`;
+      dom.seedRivalText.textContent = params.duelId
+        ? `⚔️ 双人成员同种子 PK：${params.p1} VS ${params.p2}`
+        : `同种子 90s 计时挑战（种子 #${currentSeed}）`;
       dom.seedBarFill.style.width = `${Math.round(((SEED_DURATION - roundTimeLeft) / SEED_DURATION) * 100)}%`;
     }
   }
@@ -1038,15 +1040,34 @@
       });
     } else {
       audio.playLose();
-      dom.modalBadge.textContent = currentMode === 'duel-seed' ? '90s 限时挑战完成' : '本局水果丰收';
+      dom.modalBadge.textContent = params.duelId
+        ? '双人成员同种子 PK 完赛'
+        : currentMode === 'duel-seed'
+          ? '90s 限时挑战完成'
+          : '本局水果丰收';
       dom.modalTitle.textContent = score >= 1000 ? '🍉 合成宗师！' : '🍊 继续冲刺大西瓜';
-      dom.modalDesc.textContent = `${reason} 最高合出「${maxFruit.emoji} ${maxFruit.name}」，可生成战书发给好友挑战同一套水果序列！`;
+      dom.modalDesc.textContent = params.duelId
+        ? `${reason} 你的成绩 ${score} 分已自动提交，双方完赛后将立即公布胜负！`
+        : `${reason} 最高合出「${maxFruit.emoji} ${maxFruit.name}」，可生成战书发给好友挑战同一套水果序列！`;
       renderStats([
         { label: '本局得分', value: String(score) },
         { label: '历史最高', value: String(bestScore) },
       ]);
       dom.btnModalPrimary.textContent = '再来一局';
       dom.btnModalSecondary.textContent = '开启双人同屏对战';
+
+      if (currentMode === 'duel-seed' && params.duelId) {
+        kit.postBridge(GAME_ID, 'duel-finish', {
+          mode: 'duel-seed',
+          duelId: params.duelId,
+          p1Name: params.p1,
+          p2Name: params.p2,
+          p1Score: score,
+          p2Score: 0,
+          score,
+          winner: 'draw',
+        });
+      }
     }
 
     dom.modal.classList.remove('hidden');
@@ -1077,6 +1098,7 @@
 
     kit.postBridge(GAME_ID, 'duel-finish', {
       mode: 'duel-local',
+      duelId: params.duelId || undefined,
       p1Name: params.p1,
       p2Name: params.p2,
       p1Score,
