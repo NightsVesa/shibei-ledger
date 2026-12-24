@@ -308,19 +308,39 @@
       this.revivedOnce = false;
       this.locked = false;
 
+      // 每局牌位固定，只有状态和花色变化。撤回后沿用同一组遮挡关系。
+      this.blockers = new Map();
+      this.boardEl.replaceChildren();
+      this.dockEl.replaceChildren();
+      this.slots = Array.from({ length: this.dockLimit }, () => {
+        const slot = document.createElement('div');
+        slot.className = 'dock-slot';
+        this.dockEl.appendChild(slot);
+        return slot;
+      });
+      this.buttons = this.tiles.map((tile) => {
+        this.blockers.set(tile, this.tiles.filter(other => other.z > tile.z &&
+          Math.abs(other.gx - tile.gx) < 2 && Math.abs(other.gy - tile.gy) < 2));
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'card-tile';
+        btn.style.zIndex = String(tile.z * 10 + 1);
+        const inner = document.createElement('span');
+        inner.className = 'tile-inner';
+        btn.appendChild(inner);
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          this.pickTile(tile, btn);
+        });
+        this.boardEl.appendChild(btn);
+        return btn;
+      });
       this.render();
+      this.layoutTiles();
     }
 
     isCovered(tile) {
-      if (tile.status !== 'board') return false;
-      for (let i = 0; i < this.tiles.length; i += 1) {
-        const other = this.tiles[i];
-        if (other.status !== 'board' || other.z <= tile.z) continue;
-        if (Math.abs(other.gx - tile.gx) < 2 && Math.abs(other.gy - tile.gy) < 2) {
-          return true;
-        }
-      }
-      return false;
+      return tile.status === 'board' && this.blockers.get(tile).some(other => other.status === 'board');
     }
 
     remainingCount() {
@@ -501,8 +521,7 @@
       return true;
     }
 
-    render(matchingIds) {
-      const matchSet = new Set(matchingIds || []);
+    layoutTiles() {
       const rect = this.boardEl.getBoundingClientRect();
       const bw = Math.max(180, rect.width || 320);
       const bh = Math.max(140, rect.height || 320);
@@ -518,42 +537,34 @@
       const offsetX = Math.max(4, (bw - gridTotalW) / 2);
       const offsetY = Math.max(4, (bh - gridTotalH) / 2);
 
-      const now = Date.now();
-      this.boardEl.innerHTML = '';
-
-      const activeBoardTiles = this.tiles
-        .filter((t) => t.status === 'board')
-        .sort((a, b) => a.z - b.z || a.gy - b.gy || a.gx - b.gx);
-
-      activeBoardTiles.forEach((tile) => {
-        const covered = this.isCovered(tile);
-        const fogged = tile.fogUntil > now;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'card-tile' + (covered ? ' blocked' : '') + (fogged ? ' fogged' : '');
+      this.tiles.forEach((tile, index) => {
+        const btn = this.buttons[index];
         btn.style.width = `${tileW}px`;
         btn.style.height = `${tileH}px`;
         btn.style.left = `${Math.round(offsetX + tile.gx * unit)}px`;
         btn.style.top = `${Math.round(offsetY + tile.gy * unit - tile.z * 2)}px`;
-        btn.style.zIndex = String(tile.z * 10 + 1);
         btn.style.fontSize = `${Math.round(tileW * 0.56)}px`;
-        btn.setAttribute('aria-label', tile.sym.id);
+      });
+    }
 
-        const inner = document.createElement('span');
-        inner.className = 'tile-inner';
-        inner.style.background = tile.sym.bg;
-        inner.textContent = tile.sym.icon;
-        btn.appendChild(inner);
-
-        btn.addEventListener('pointerdown', (e) => {
-          e.preventDefault();
-          this.pickTile(tile, btn);
-        });
-        this.boardEl.appendChild(btn);
+    render(matchingIds) {
+      const now = Date.now();
+      this.tiles.forEach((tile, index) => {
+        const btn = this.buttons[index];
+        btn.classList.toggle('hidden', tile.status !== 'board');
+        if (tile.status !== 'board') return;
+        btn.classList.toggle('blocked', this.isCovered(tile));
+        btn.classList.toggle('fogged', tile.fogUntil > now);
+        if (btn.getAttribute('aria-label') !== tile.sym.id) {
+          btn.setAttribute('aria-label', tile.sym.id);
+          btn.firstChild.style.background = tile.sym.bg;
+          btn.firstChild.textContent = tile.sym.icon;
+        }
       });
 
       // 渲染临时移出区
-      if (this.tempRowEl) {
+      if (this.tempRowEl && (this.tempRowEl.childElementCount !== this.temp.length ||
+          this.tempRowEl.classList.contains('hidden') !== (this.temp.length === 0))) {
         if (this.temp.length > 0) {
           this.tempRowEl.classList.remove('hidden');
           this.tempRowEl.innerHTML = '';
@@ -576,26 +587,30 @@
           this.tempRowEl.classList.add('hidden');
           this.tempRowEl.innerHTML = '';
         }
+        this.layoutTiles();
       }
 
-      // 渲染底部卡槽
-      this.dockEl.innerHTML = '';
-      for (let i = 0; i < this.dockLimit; i += 1) {
-        const slot = document.createElement('div');
-        slot.className = 'dock-slot';
+      this.slots.forEach((slot, i) => {
         const tile = this.dock[i];
-        if (tile) {
-          const el = document.createElement('div');
-          el.className = 'dock-tile' + (matchSet.has(tile.id) ? ' matching' : '');
+        if (!tile) {
+          if (slot.firstChild) slot.replaceChildren();
+          return;
+        }
+        let el = slot.firstChild;
+        if (!el) {
+          el = document.createElement('div');
+          el.className = 'dock-tile';
           const inner = document.createElement('span');
           inner.className = 'tile-inner';
-          inner.style.background = tile.sym.bg;
-          inner.textContent = tile.sym.icon;
           el.appendChild(inner);
           slot.appendChild(el);
         }
-        this.dockEl.appendChild(slot);
-      }
+        el.classList.toggle('matching', Boolean(matchingIds?.includes(tile.id)));
+        if (el.firstChild.textContent !== tile.sym.icon) {
+          el.firstChild.style.background = tile.sym.bg;
+          el.firstChild.textContent = tile.sym.icon;
+        }
+      });
     }
   }
 
@@ -741,10 +756,6 @@
 
       syncDuelHud();
       startClock();
-      requestAnimationFrame(() => {
-        if (p1State) p1State.render();
-        if (p2State) p2State.render();
-      });
       return;
     }
 
@@ -784,9 +795,6 @@
 
     syncSoloHud();
     startClock();
-    requestAnimationFrame(() => {
-      if (soloBoardState) soloBoardState.render();
-    });
   }
 
   function finishSolo(won) {
@@ -995,9 +1003,12 @@
   });
 
   window.addEventListener('resize', () => {
-    if (soloBoardState) soloBoardState.render();
-    if (p1State) p1State.render();
-    if (p2State) p2State.render();
+    if (currentMode === 'duel-local') {
+      p1State.layoutTiles();
+      p2State.layoutTiles();
+    } else {
+      soloBoardState.layoutTiles();
+    }
   });
 
   // Boot

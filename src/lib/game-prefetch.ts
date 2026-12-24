@@ -13,7 +13,7 @@ const GAME_ASSET_MANIFEST: Readonly<Record<string, readonly string[]>> = {
     '/games-static/_shared/arcade-kit.js',
     '/games-static/sheep-stack/index.html',
     '/games-static/sheep-stack/css/style.css',
-    '/games-static/sheep-stack/js/game.js',
+    '/games-static/sheep-stack/js/game.js?v=2',
   ],
   'neon-air-hockey': [
     '/games-static/_shared/arcade-kit.js',
