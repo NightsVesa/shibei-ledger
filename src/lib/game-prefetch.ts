@@ -1,4 +1,4 @@
-/** 大厅空闲时预热轻量包，3D 包留给有明确游玩意图的用户。 */
+/** 大厅空闲时优先预热轻量包，网速足够时再取 3D 包。 */
 
 const prefetchedUrls = new Set<string>()
 
@@ -39,11 +39,15 @@ const LIGHTWEIGHT_IDLE_SLUGS: readonly string[] = [
   'neon-air-hockey',
 ]
 
-function shouldSkipPrefetch(): boolean {
-  if (typeof navigator === 'undefined') return false
-  const conn = (navigator as Navigator & {
-    connection?: { saveData?: boolean; effectiveType?: string }
+function connectionInfo() {
+  if (typeof navigator === 'undefined') return
+  return (navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string; downlink?: number }
   }).connection
+}
+
+function shouldSkipPrefetch(): boolean {
+  const conn = connectionInfo()
   return Boolean(conn?.saveData || conn?.effectiveType?.endsWith('2g'))
 }
 
@@ -76,6 +80,11 @@ export function scheduleIdleGamePrefetch(): (() => void) | undefined {
     if (document.hidden) return
     for (const slug of LIGHTWEIGHT_IDLE_SLUGS) {
       prefetchGameAssets(slug)
+    }
+    // 3D 包约 200 KB gzip。网速未知或较慢时只在指向卡片时预取。
+    const conn = connectionInfo()
+    if (conn?.effectiveType === '4g' && conn.downlink !== undefined && conn.downlink >= 5) {
+      prefetchGameAssets('ebike-parking-jam')
     }
   }
   if (typeof window.requestIdleCallback === 'function') {
