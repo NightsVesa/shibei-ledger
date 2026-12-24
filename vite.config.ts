@@ -29,7 +29,34 @@ export default defineConfig({
         navigateFallback: '/index.html',
         // 私人数据由 IndexedDB 和同步队列管理，API 与小游戏静态包均不走 SPA 回退。
         navigateFallbackDenylist: [/^\/api\//, /^\/games-static\//],
-        runtimeCaching: [],
+        // 小游戏静态包采用运行时缓存：大型库 CacheFirst、脚本样式 StaleWhileRevalidate，二次打开近 0ms 瞬开。
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => /^\/games-static\/[^/]+\/lib\/.+\.js$/.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'shibei-games-vendor-v1',
+              expiration: {
+                maxEntries: 20,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+              },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            urlPattern: ({ url }) =>
+              /^\/games-static\/.+\.(?:js|css|html)$/.test(url.pathname),
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'shibei-games-runtime-v1',
+              expiration: {
+                maxEntries: 80,
+                maxAgeSeconds: 60 * 60 * 24 * 7,
+              },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+        ],
         cleanupOutdatedCaches: true,
       },
       devOptions: { enabled: false },

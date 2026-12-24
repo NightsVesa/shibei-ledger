@@ -211,6 +211,16 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
     }
   }
 
+  function findCachedDuel(duelId: string): GameDuelDto | null {
+    return (
+      active.value.find((d) => d.id === duelId) ??
+      incoming.value.find((d) => d.id === duelId) ??
+      outgoing.value.find((d) => d.id === duelId) ??
+      history.value.find((d) => d.id === duelId) ??
+      null
+    )
+  }
+
   async function fetchDuel(duelId: string): Promise<GameDuelDto | null> {
     try {
       const { duel } = await api.get<GameDuelResponse>(`/api/game-duels/${encodeURIComponent(duelId)}`)
@@ -337,6 +347,7 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
     acceptChallenge,
     declineChallenge,
     cancelChallenge,
+    findCachedDuel,
     fetchDuel,
     submitScore,
     consumeReadyToLaunch,

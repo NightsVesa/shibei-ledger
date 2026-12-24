@@ -176,7 +176,13 @@ async function syncActiveDuel(): Promise<void> {
 
 function startDuelPoll(): void {
   stopDuelPoll()
-  if (!duelId.value) return
+  const id = duelId.value
+  if (!id) return
+  // 优先从 Pinia 内存缓存零等待回填对局信息，避免阻塞 iframe 首帧挂载
+  const cached = duels.findCachedDuel(id)
+  if (cached) {
+    activeDuel.value = cached
+  }
   void syncActiveDuel()
   duelPollTimer = setInterval(() => {
     if (activeDuel.value?.status === 'completed') {
@@ -295,6 +301,13 @@ function handleWindowMessage(event: MessageEvent): void {
   if (!isMinigameBridgeEvent(event.data)) return
   if (!game.value || event.data.gameId !== game.value.id) return
   lastBridgeEvent.value = event.data
+
+  if (event.data.type === 'ready') {
+    clearLoadTimer()
+    loading.value = false
+    loadError.value = null
+    return
+  }
 
   if (event.data.type === 'request-exit') {
     void router.push({ name: 'games' })

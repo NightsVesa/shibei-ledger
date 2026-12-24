@@ -39,6 +39,7 @@ import {
   summarizeDuelRecord,
   type DuelMatchRecord,
 } from '@/lib/game-duel'
+import { prefetchGameAssets, scheduleIdleGamePrefetch } from '@/lib/game-prefetch'
 import { useGameDuelsStore } from '@/stores/game-duels'
 import { useLedgerStore } from '@/stores/ledger'
 import { useSessionStore } from '@/stores/session'
@@ -232,6 +233,7 @@ watch(
 )
 
 onMounted(() => {
+  scheduleIdleGamePrefetch()
   if (session.status === 'unknown') {
     void session.refresh()
   } else if (session.authenticated) {
@@ -597,7 +599,13 @@ onMounted(() => {
 
         <!-- 游戏列表卡片（由配置注册表驱动） -->
         <div class="space-y-6" data-minigame-list>
-          <ReceiptPaper v-for="(game, index) in filteredGames" :key="game.id" data-minigame-card>
+          <ReceiptPaper
+            v-for="(game, index) in filteredGames"
+            :key="game.id"
+            data-minigame-card
+            @pointerenter="prefetchGameAssets(game.slug)"
+            @touchstart.passive="prefetchGameAssets(game.slug)"
+          >
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0 flex-1">
                 <p class="machine">NO.{{ String(index + 1).padStart(2, '0') }} · {{ game.version }}</p>

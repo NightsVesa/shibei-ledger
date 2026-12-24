@@ -154,6 +154,14 @@ function cacheControlFor(pathname: string, ext: string): string {
   if (base === 'sw.js' || base === 'registerSW.js' || base.startsWith('workbox-') || ext === '.html') {
     return 'no-cache'
   }
+  if (pathname.startsWith('/games-static/')) {
+    if (pathname.includes('/lib/') && ext === '.js') {
+      return 'public, max-age=31536000, immutable'
+    }
+    if (ext === '.js' || ext === '.css') {
+      return 'public, max-age=86400, stale-while-revalidate=604800'
+    }
+  }
   if (LONG_CACHE_EXTENSIONS.has(ext)) return 'public, max-age=604800'
   return 'no-cache'
 }
