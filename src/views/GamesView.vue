@@ -13,7 +13,7 @@ import {
   Users,
   X,
 } from '@lucide/vue'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import type { GameDuelDto } from '@shared/contracts'
@@ -232,12 +232,12 @@ watch(
   { immediate: true },
 )
 
+let cancelIdlePrefetch: (() => void) | undefined
+onBeforeUnmount(() => cancelIdlePrefetch?.())
 onMounted(() => {
-  scheduleIdleGamePrefetch()
+  cancelIdlePrefetch = scheduleIdleGamePrefetch()
   if (session.status === 'unknown') {
     void session.refresh()
-  } else if (session.authenticated) {
-    void ledger.ensure().then(() => duels.refresh(true))
   }
 })
 </script>
@@ -604,7 +604,7 @@ onMounted(() => {
             :key="game.id"
             data-minigame-card
             @pointerenter="prefetchGameAssets(game.slug)"
-            @touchstart.passive="prefetchGameAssets(game.slug)"
+            @focusin="prefetchGameAssets(game.slug)"
           >
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0 flex-1">

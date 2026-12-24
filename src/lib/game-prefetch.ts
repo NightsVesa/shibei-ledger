@@ -1,9 +1,4 @@
-/**
- * 小游戏静态资源预热器：
- * 1. 进入大厅空闲时静默预取轻量核心脚本（共约 35KB gzip），点击开玩时直接命中浏览器/SW 缓存近 0ms 秒开。
- * 2. 鼠标悬停或触屏按下卡片时即时预取对应游戏的全部静态资源（含 three.min.js），把下载隐藏在用户点击决策的 200ms 内。
- * 3. 自动去重并尊重省流模式（navigator.connection.saveData）。
- */
+/** 大厅空闲时预热轻量包，3D 包留给有明确游玩意图的用户。 */
 
 const prefetchedUrls = new Set<string>()
 
@@ -44,10 +39,12 @@ const LIGHTWEIGHT_IDLE_SLUGS: readonly string[] = [
   'neon-air-hockey',
 ]
 
-function isSaveDataEnabled(): boolean {
+function shouldSkipPrefetch(): boolean {
   if (typeof navigator === 'undefined') return false
-  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
-  return Boolean(conn?.saveData)
+  const conn = (navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string }
+  }).connection
+  return Boolean(conn?.saveData || conn?.effectiveType?.endsWith('2g'))
 }
 
 function prefetchUrl(url: string): void {
@@ -57,14 +54,15 @@ function prefetchUrl(url: string): void {
   const link = document.createElement('link')
   link.rel = 'prefetch'
   link.href = url
-  if (url.includes('.js')) link.as = 'script'
-  else if (url.includes('.css')) link.as = 'style'
-  else if (url.includes('.html')) link.as = 'document'
+  link.onerror = () => {
+    prefetchedUrls.delete(url)
+    link.remove()
+  }
   document.head.appendChild(link)
 }
 
 export function prefetchGameAssets(slug: string): void {
-  if (isSaveDataEnabled()) return
+  if (shouldSkipPrefetch()) return
   const assets = GAME_ASSET_MANIFEST[slug]
   if (!assets) return
   for (const url of assets) {
@@ -72,21 +70,20 @@ export function prefetchGameAssets(slug: string): void {
   }
 }
 
-export function scheduleIdleGamePrefetch(): void {
-  if (typeof window === 'undefined' || isSaveDataEnabled()) return
+export function scheduleIdleGamePrefetch(): (() => void) | undefined {
+  if (typeof window === 'undefined' || shouldSkipPrefetch()) return
   const run = () => {
+    if (document.hidden) return
     for (const slug of LIGHTWEIGHT_IDLE_SLUGS) {
       prefetchGameAssets(slug)
     }
   }
-  const win = window as Window & {
-    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+  if (typeof window.requestIdleCallback === 'function') {
+    const id = window.requestIdleCallback(run, { timeout: 1200 })
+    return () => window.cancelIdleCallback(id)
   }
-  if (typeof win.requestIdleCallback === 'function') {
-    win.requestIdleCallback(run, { timeout: 1200 })
-  } else {
-    setTimeout(run, 250)
-  }
+  const id = window.setTimeout(run, 250)
+  return () => window.clearTimeout(id)
 }
 
 export function resetPrefetchCacheForTest(): void {

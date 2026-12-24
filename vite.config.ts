@@ -1,7 +1,8 @@
+import { readFile, readdir } from 'node:fs/promises'
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import vue from '@vitejs/plugin-vue'
-import { defineConfig } from 'vite'
+import { defineConfig, minify } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { PWA_MANIFEST } from './pwa-manifest.ts'
 import { devApi } from './tools/dev-api.ts'
@@ -11,6 +12,23 @@ export default defineConfig({
   plugins: [
     vue(),
     tailwindcss(),
+
+    // public 默认原样复制。保留独立入口和经典脚本的执行顺序，仅压缩自有游戏脚本。
+    {
+      name: 'minify-arcade-scripts',
+      apply: 'build',
+      async generateBundle() {
+        const root = new URL('./public/games-static/', import.meta.url)
+        for (const path of await readdir(root, { recursive: true })) {
+          const file = path.replaceAll('\\', '/')
+          if (!/^(?:_shared|[^/]+\/js)\/[^/]+\.js$/.test(file)) continue
+          const source = await readFile(new URL(file, root), 'utf8')
+          const result = await minify(file, source)
+          if (result.errors.length) this.error(result.errors[0].message)
+          this.emitFile({ type: 'asset', fileName: `games-static/${file}`, source: result.code })
+        }
+      },
+    },
 
     // 开发服务器同时提供 API。
     devApi(),
