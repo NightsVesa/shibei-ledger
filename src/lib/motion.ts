@@ -1,5 +1,5 @@
 /** 统一运动参数。金额始终即时更新，动画只作用于呈现。 */
-import { animate, inView, spring, type AnimationPlaybackControls } from 'motion'
+import { animate, spring, type AnimationPlaybackControls } from 'motion'
 import { onMounted, onScopeDispose, type ObjectDirective, type Ref } from 'vue'
 
 export const motionSpring = { type: 'spring', visualDuration: 0.24, bounce: 0.06 } as const
@@ -36,25 +36,71 @@ export function installMotion(): void {
   })
 }
 
+/** 单例 IntersectionObserver 共享管理全部小票入场，避免挂载时逐票同步测量触发布局抖动。 */
+const revealCallbacks = new WeakMap<Element, (entry: IntersectionObserverEntry) => void>()
+let sharedRevealObserver: IntersectionObserver | null = null
+
+function getRevealObserver(): IntersectionObserver | null {
+  if (typeof IntersectionObserver === 'undefined') return null
+  if (!sharedRevealObserver) {
+    sharedRevealObserver = new IntersectionObserver(
+      (entries) => {
+        for (let i = 0; i < entries.length; i += 1) {
+          const entry = entries[i]!
+          const cb = revealCallbacks.get(entry.target)
+          if (cb) cb(entry)
+        }
+      },
+      { rootMargin: '0px 0px -16px 0px' },
+    )
+  }
+  return sharedRevealObserver
+}
+
 /** 仅对初始位于视口下方的小票在滚入时轻柔落位，避免与首屏切页动画重叠造成闪烁。 */
 export function useReceiptReveal(element: Ref<HTMLElement | null>): void {
-  let stop: (() => void) | undefined
+  let observedTarget: HTMLElement | null = null
   let animation: AnimationPlaybackControls | undefined
+
   onMounted(() => {
     const target = element.value
-    if (!target || !canAnimate(target) || typeof IntersectionObserver === 'undefined') return
-    const rect = target.getBoundingClientRect()
-    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0
-    if (viewportHeight > 0 && rect.top < viewportHeight * 0.94) return
-    stop = inView(target, (el) => {
-      if (canAnimate(el)) {
+    if (!target || !canAnimate(target)) return
+    const observer = getRevealObserver()
+    if (!observer) return
+
+    let firstObservation = true
+    observedTarget = target
+    revealCallbacks.set(target, (entry) => {
+      if (firstObservation) {
+        firstObservation = false
+        const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0
+        // 首次回调即位于首屏内：直接取消监听，零同步 getBoundingClientRect 布局抖动。
+        if (entry.isIntersecting || (viewportHeight > 0 && entry.boundingClientRect.top < viewportHeight * 0.94)) {
+          observer.unobserve(target)
+          revealCallbacks.delete(target)
+          return
+        }
+      }
+      if (!entry.isIntersecting) return
+      observer.unobserve(target)
+      revealCallbacks.delete(target)
+      if (canAnimate(target)) {
         animation = trackAnimation(
-          animate(el, { opacity: [0.68, 1], y: [10, 0] }, { duration: 0.28, ease: receiptEase }),
+          animate(target, { opacity: [0.68, 1], y: [10, 0] }, { duration: 0.28, ease: receiptEase }),
         )
       }
-    }, { margin: '0px 0px -16px 0px' })
+    })
+    observer.observe(target)
   })
-  onScopeDispose(() => { stop?.(); stopAnimation(animation) })
+
+  onScopeDispose(() => {
+    if (observedTarget) {
+      sharedRevealObserver?.unobserve(observedTarget)
+      revealCallbacks.delete(observedTarget)
+      observedTarget = null
+    }
+    stopAnimation(animation)
+  })
 }
 
 const amountAnimations = new WeakMap<HTMLElement, AnimationPlaybackControls>()

@@ -34,11 +34,21 @@ interface Particle {
 }
 
 let rafId: number | null = null
+let resizeRafId: number | null = null
 let particles: Particle[] = []
 let width = 0
 let height = 0
 let reducedMotion = false
 let mediaQuery: MediaQueryList | null = null
+let glowCanvas: HTMLCanvasElement | null = null
+let glowKey = ''
+
+/** 预计算 8 顶点星形单位坐标，避免 60fps 循环内每帧每粒子调用 16 次三角函数。 */
+const STAR_UNIT_POINTS: ReadonlyArray<readonly [number, number]> = Array.from({ length: 8 }, (_, i) => {
+  const scale = i % 2 === 0 ? 1 : 0.34
+  const angle = (i * Math.PI) / 4
+  return [Math.cos(angle) * scale, Math.sin(angle) * scale] as const
+})
 
 function randBetween(min: number, max: number): number {
   return min + Math.random() * (max - min)
@@ -49,6 +59,35 @@ function stop(): void {
     cancelAnimationFrame(rafId)
     rafId = null
   }
+}
+
+function ensureGlowLayer(cfg: ParticleEffectConfig): HTMLCanvasElement | null {
+  if (!cfg.glow || width <= 0 || height <= 0) {
+    glowCanvas = null
+    glowKey = ''
+    return null
+  }
+  const key = `${width}x${height}:${cfg.glow.xRatio}:${cfg.glow.yRatio}:${cfg.glow.radius}:${cfg.glow.colors[0]}:${cfg.glow.colors[1]}`
+  if (glowCanvas && glowKey === key) return glowCanvas
+
+  const offscreen = glowCanvas ?? document.createElement('canvas')
+  offscreen.width = Math.max(1, Math.floor(width))
+  offscreen.height = Math.max(1, Math.floor(height))
+  const gctx = offscreen.getContext('2d')
+  if (!gctx) return null
+  gctx.clearRect(0, 0, offscreen.width, offscreen.height)
+  const gx = width * cfg.glow.xRatio
+  const gy = height * cfg.glow.yRatio
+  const glow = gctx.createRadialGradient(gx, gy, 6, gx, gy, cfg.glow.radius)
+  glow.addColorStop(0, cfg.glow.colors[0])
+  glow.addColorStop(0.38, cfg.glow.colors[1])
+  glow.addColorStop(1, 'rgba(255, 255, 255, 0)')
+  gctx.fillStyle = glow
+  gctx.fillRect(0, 0, offscreen.width, offscreen.height)
+
+  glowCanvas = offscreen
+  glowKey = key
+  return offscreen
 }
 
 function createParticles(cfg: ParticleEffectConfig, w: number, h: number): Particle[] {
@@ -116,13 +155,11 @@ function drawShape(ctx: CanvasRenderingContext2D, shape: ParticleEffectConfig['s
     ctx.closePath()
     ctx.fill()
   } else if (shape === 'star') {
-    const inner = p.r * 0.34
     ctx.beginPath()
     for (let i = 0; i < 8; i += 1) {
-      const radius = i % 2 === 0 ? p.r : inner
-      const angle = (i * Math.PI) / 4
-      const x = Math.cos(angle) * radius
-      const y = Math.sin(angle) * radius
+      const [ux, uy] = STAR_UNIT_POINTS[i]!
+      const x = ux * p.r
+      const y = uy * p.r
       if (i === 0) ctx.moveTo(x, y)
       else ctx.lineTo(x, y)
     }
@@ -144,23 +181,19 @@ function drawShape(ctx: CanvasRenderingContext2D, shape: ParticleEffectConfig['s
 function renderFrame(ctx: CanvasRenderingContext2D, cfg: ParticleEffectConfig, step: boolean): void {
   ctx.clearRect(0, 0, width, height)
 
-  if (cfg.glow) {
-    const gx = width * cfg.glow.xRatio
-    const gy = height * cfg.glow.yRatio
-    const glow = ctx.createRadialGradient(gx, gy, 6, gx, gy, cfg.glow.radius)
-    glow.addColorStop(0, cfg.glow.colors[0])
-    glow.addColorStop(0.38, cfg.glow.colors[1])
-    glow.addColorStop(1, 'rgba(255, 255, 255, 0)')
-    ctx.fillStyle = glow
-    ctx.fillRect(0, 0, width, height)
+  const glow = ensureGlowLayer(cfg)
+  if (glow) {
+    ctx.drawImage(glow, 0, 0, width, height)
   }
 
   const sway = cfg.sway ?? (cfg.motion === 'twinkle' ? 0 : 0.25)
+  const isTwinkle = cfg.motion === 'twinkle'
 
-  for (const p of particles) {
+  for (let i = 0; i < particles.length; i += 1) {
+    const p = particles[i]!
     if (step) {
       p.phase += 0.02
-      if (cfg.motion !== 'twinkle') {
+      if (!isTwinkle) {
         p.x += p.vx + Math.sin(p.phase) * sway
         p.y += p.vy
         p.rot += p.vrot
@@ -176,15 +209,14 @@ function renderFrame(ctx: CanvasRenderingContext2D, cfg: ParticleEffectConfig, s
       }
     }
 
-    if (cfg.motion === 'twinkle') {
-      const alpha = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(p.phase * 1.6))
-      ctx.save()
-      ctx.globalAlpha = alpha
-      drawShape(ctx, cfg.shape, p)
-      ctx.restore()
-    } else {
-      drawShape(ctx, cfg.shape, p)
+    if (isTwinkle) {
+      ctx.globalAlpha = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(p.phase * 1.6))
     }
+    drawShape(ctx, cfg.shape, p)
+  }
+
+  if (isTwinkle) {
+    ctx.globalAlpha = 1
   }
 }
 
@@ -218,7 +250,15 @@ function sync(reseed = false): void {
 }
 
 function handleResize(): void {
-  sync(true)
+  if (resizeRafId !== null) return
+  resizeRafId = requestAnimationFrame(() => {
+    resizeRafId = null
+    const nextW = window.innerWidth
+    const nextH = window.innerHeight
+    // 忽略移动端地址栏显隐导致的细微高度抖动，避免重建画布与粒子闪跳。
+    if (nextW === width && Math.abs(nextH - height) < 60) return
+    sync(true)
+  })
 }
 
 function handleVisibility(): void {
@@ -234,7 +274,7 @@ onMounted(() => {
   mediaQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null
   reducedMotion = Boolean(mediaQuery?.matches)
   mediaQuery?.addEventListener?.('change', handleMotionChange)
-  window.addEventListener('resize', handleResize)
+  window.addEventListener('resize', handleResize, { passive: true })
   document.addEventListener('visibilitychange', handleVisibility)
   sync(true)
 })
@@ -243,6 +283,12 @@ watch([activeEffect, canvasRef], () => sync(true), { flush: 'post' })
 
 onScopeDispose(() => {
   stop()
+  if (resizeRafId !== null) {
+    cancelAnimationFrame(resizeRafId)
+    resizeRafId = null
+  }
+  glowCanvas = null
+  glowKey = ''
   mediaQuery?.removeEventListener?.('change', handleMotionChange)
   window.removeEventListener('resize', handleResize)
   document.removeEventListener('visibilitychange', handleVisibility)

@@ -60,6 +60,18 @@ function shortMonthDay(dateKey: string): string {
       <button
         v-for="transaction in group.items"
         :key="transaction.id"
+        v-memo="[
+          transaction.amountCents,
+          transaction.refundedCents,
+          transaction.kind,
+          transaction.categoryName,
+          transaction.accountName,
+          transaction.toAccountName,
+          transaction.memberId,
+          transaction.memberName,
+          transaction.note,
+          showOwner,
+        ]"
         type="button"
         class="block w-full text-left transition-colors active:bg-paper-sunk"
         @click="emit('pick', transaction)"
@@ -84,6 +96,18 @@ function shortMonthDay(dateKey: string): string {
       <button
         v-for="refund in refundItems"
         :key="`refund-${refund.id}`"
+        v-memo="[
+          refund.amountCents,
+          refund.occurredOn,
+          refund.transactionOccurredOn,
+          refund.categoryName,
+          refund.accountName,
+          refund.memberId,
+          refund.memberName,
+          refund.note,
+          refund.transactionNote,
+          showOwner,
+        ]"
         type="button"
         class="block w-full text-left transition-colors active:bg-paper-sunk"
         @click="emit('pickRefund', refund)"
