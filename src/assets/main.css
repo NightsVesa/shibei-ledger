@@ -184,6 +184,8 @@
     inset: 0;
     z-index: -2;
     pointer-events: none;
+    contain: strict;
+    transform: translate3d(0, 0, 0);
     background-color: var(--counter);
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.72' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
     background-size: 160px 160px;
@@ -195,6 +197,7 @@
     inset: -48px;
     z-index: -1;
     pointer-events: none;
+    transform: translate3d(0, 0, 0);
     background-image: url('./ledger-pattern.svg');
     background-size: 48px 48px;
     background-position: -2px -3px;
@@ -339,6 +342,7 @@
   /* 纸面与内容分层，drop-shadow 仅沿纸面轮廓投影。 */
   .receipt {
     position: relative;
+    contain: layout style;
   }
 
   .receipt-paper {
@@ -352,9 +356,8 @@
     background-color: var(--paper);
     background-clip: content-box;
     border-radius: var(--radius-paper);
-    /* 叠加接触阴影与柔和投影。 */
-    filter: drop-shadow(0 1px 1px rgb(10 10 10 / 0.11))
-      drop-shadow(0 4px 10px rgb(10 10 10 / 0.085));
+    /* 单次柔和投影，保留撕边轮廓阴影并将多票切页时的 GPU 滤镜合成开销减半。 */
+    filter: drop-shadow(0 2px 6px rgb(10 10 10 / 0.13));
   }
 
   .receipt-paper.tear,
@@ -516,13 +519,19 @@
   box-shadow: none;
 }
 
-/* 路由切换：一页翻过去 */
+/* 路由切换：目标页立即挂载并交叉淡入，消除 out-in 140ms 空等卡顿 */
 .page-enter-active {
-  transition: opacity 200ms var(--ease-out);
+  transition: opacity 160ms var(--ease-out);
+  will-change: opacity;
 }
 
 .page-leave-active {
-  transition: opacity 140ms var(--ease-in);
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  transition: opacity 110ms var(--ease-in);
+  will-change: opacity;
 }
 
 .page-enter-from,

@@ -36,8 +36,16 @@ function restorePage(element: Element): void {
       :style="{ '--page-offset': `${pageOffset}px` }"
     >
       <RouterView v-slot="{ Component, route: currentRoute }">
-        <Transition name="route-page" @before-leave="hideLeavingPage" @leave-cancelled="restorePage">
-          <component :is="Component" :key="currentRoute.name" />
+        <Transition
+          name="route-page"
+          @before-enter="restorePage"
+          @before-leave="hideLeavingPage"
+          @after-leave="restorePage"
+          @leave-cancelled="restorePage"
+        >
+          <KeepAlive :max="4">
+            <component :is="Component" :key="currentRoute.name" />
+          </KeepAlive>
         </Transition>
       </RouterView>
     </main>

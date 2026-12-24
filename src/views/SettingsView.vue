@@ -48,10 +48,12 @@ const loggingOut = ref(false)
 // 账户
 
 const accountSheetOpen = ref(false)
+const accountSheetMounted = ref(false)
 const editingAccount = ref<AccountDto | null>(null)
 
 function openAccount(account: AccountDto | null): void {
   editingAccount.value = account
+  accountSheetMounted.value = true
   accountSheetOpen.value = true
 }
 
@@ -59,6 +61,7 @@ function openAccount(account: AccountDto | null): void {
 
 const categoryKind = ref<'expense' | 'income'>('expense')
 const categorySheetOpen = ref(false)
+const categorySheetMounted = ref(false)
 const editingCategory = ref<CategoryDto | null>(null)
 const parentCategory = ref<CategoryNodeDto | null>(null)
 const expanded = ref<Set<string>>(new Set())
@@ -77,6 +80,7 @@ function toggleExpand(id: string): void {
 function openCategory(category: CategoryDto | null, parent: CategoryNodeDto | null): void {
   editingCategory.value = category
   parentCategory.value = parent
+  categorySheetMounted.value = true
   categorySheetOpen.value = true
 }
 
@@ -92,15 +96,22 @@ function editCategory(id: string): void {
 
 // 运行状态
 
-onMounted(async () => {
+onMounted(() => {
   void ledger.ensure()
-  try {
-    const response = await fetch('/api/health', { credentials: 'same-origin' })
-    health.value = (await response.json()) as HealthResponse
-  } catch {
-    healthError.value = '无法连接服务端，请检查部署状态。'
-  } finally {
-    healthLoading.value = false
+  const loadHealth = async () => {
+    try {
+      const response = await fetch('/api/health', { credentials: 'same-origin' })
+      health.value = (await response.json()) as HealthResponse
+    } catch {
+      healthError.value = '无法连接服务端，请检查部署状态。'
+    } finally {
+      healthLoading.value = false
+    }
+  }
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => { void loadHealth() })
+  } else {
+    void loadHealth()
   }
 })
 
@@ -477,8 +488,9 @@ async function logout(): Promise<void> {
       </ReceiptPaper>
     </div>
 
-    <AccountSheet v-model:open="accountSheetOpen" :account="editingAccount" />
+    <AccountSheet v-if="accountSheetMounted" v-model:open="accountSheetOpen" :account="editingAccount" />
     <CategorySheet
+      v-if="categorySheetMounted"
       v-model:open="categorySheetOpen"
       :category="editingCategory"
       :parent="parentCategory"

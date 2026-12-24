@@ -1,19 +1,20 @@
 <script setup lang="ts">
 /** 应用根组件，承载路由过渡、动态背景氛围与全局提示，避免切页时丢失提示。 */
-import { RouterView } from 'vue-router'
+import { RouterView, useRoute } from 'vue-router'
 import { Toaster } from '@/components/ui/sonner'
 import BackgroundActivity from '@/components/BackgroundActivity.vue'
 import ThemeBackdrop from '@/components/ThemeBackdrop.vue'
 import { useAppearanceStore } from '@/stores/appearance'
 
+const route = useRoute()
 const appearance = useAppearanceStore()
 </script>
 
 <template>
   <BackgroundActivity />
-  <ThemeBackdrop :effect="appearance.activeTheme.effect ?? null" />
+  <ThemeBackdrop :effect="route.name === 'game-play' ? null : (appearance.activeTheme.effect ?? null)" />
   <RouterView v-slot="{ Component }">
-    <Transition name="page" mode="out-in">
+    <Transition name="page">
       <component :is="Component" />
     </Transition>
   </RouterView>
