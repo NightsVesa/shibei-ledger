@@ -205,4 +205,36 @@ describe('双人记账成员对战：绑定成员、弹窗提醒与应战直达�
 
     wrapper.unmount()
   })
+
+  test('点击右上角稍后处理可收起为悬浮战书角标，再点角标重新展开且不会误拒战书', async () => {
+    seedDualMembers(MEMBER_B)
+    vi.mocked(api.get).mockResolvedValue(emptyDuelsResponse({ incoming: [SAMPLE_DUEL] }))
+
+    const router = makeRouter()
+    await router.push('/')
+    await router.isReady()
+
+    const wrapper = mount(GameDuelReminder, {
+      global: { plugins: [router] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    const snoozeBtn = document.body.querySelector<HTMLButtonElement>('[data-duel-snooze]')
+    expect(snoozeBtn).not.toBeNull()
+    snoozeBtn!.click()
+    await flushPromises()
+
+    expect(api.patch).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-duel-reminder]')).toBeNull()
+    const pill = document.body.querySelector<HTMLButtonElement>('[data-duel-minimized-pill]')
+    expect(pill).not.toBeNull()
+    expect(pill?.textContent).toContain('阿明 的战书')
+
+    pill!.click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-duel-reminder]')).not.toBeNull()
+
+    wrapper.unmount()
+  })
 })

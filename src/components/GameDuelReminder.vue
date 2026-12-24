@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /**
  * 全局双人对战邀请提醒弹窗：
- * 1. 当另一位记账成员向本机成员发起挑战时，在任意页面立即弹出醒目战书提醒，点击「立即应战」直接进入开局。
- * 2. 当本机成员发出的挑战被对方应战时，本机同步弹出提示并自动跳入对应游戏立即开打。
+ * 1. 当另一位记账成员向本机成员发起挑战时，在任意页面立即弹出醒目战书提醒，并播放轻提示音；点击「立即应战」直接进入开局。
+ * 2. 若正在记账不便打断，可点击右上角收起为右上角悬浮角标，随时点开应战，不会误拒战书。
+ * 3. 当本机成员发出的挑战被对方应战时，本机同步弹出提示并自动跳入对应游戏立即开打。
  */
-import { Swords, X } from '@lucide/vue'
+import { BellRing, Swords, X } from '@lucide/vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
@@ -23,27 +24,86 @@ const ledger = useLedgerStore()
 const duels = useGameDuelsStore()
 
 const responding = ref(false)
+const snoozedIds = ref<Set<string>>(new Set())
+const alertedIds = new Set<string>()
 
 const currentDuelIdInRoute = computed(() =>
   typeof route.query.duelId === 'string' ? route.query.duelId : null,
 )
 
-const activeInvite = computed(() => {
+const candidateInvite = computed(() => {
   const invite = duels.pendingReminder
   if (!invite) return null
-  // 如果当前已经在这一局游戏里，则不再重复弹窗
   if (route.name === 'game-play' && currentDuelIdInRoute.value === invite.id) return null
   return invite
 })
 
+const activeInvite = computed(() => {
+  const invite = candidateInvite.value
+  if (!invite || snoozedIds.value.has(invite.id)) return null
+  return invite
+})
+
+const minimizedInvite = computed(() => {
+  const invite = candidateInvite.value
+  if (!invite || !snoozedIds.value.has(invite.id)) return null
+  return invite
+})
+
 const inviteGame = computed(() =>
-  activeInvite.value ? getMinigameBySlug(activeInvite.value.gameSlug) ?? null : null,
+  candidateInvite.value ? getMinigameBySlug(candidateInvite.value.gameSlug) ?? null : null,
 )
 
 const inviteModeLabel = computed(() => {
-  if (!activeInvite.value) return ''
-  return activeInvite.value.mode === 'duel-local' ? '同屏面对面双人对战' : '跨设备同种子双人 PK'
+  if (!candidateInvite.value) return ''
+  return candidateInvite.value.mode === 'duel-local' ? '同屏面对面双人对战' : '跨设备同种子双人 PK'
 })
+
+function playInviteChime(): void {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!AudioCtx) return
+    const ctx = new AudioCtx()
+    if (ctx.state === 'suspended') {
+      void ctx.close()
+      return
+    }
+    const now = ctx.currentTime
+    const notes = [587.33, 880]
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'triangle'
+      osc.frequency.setValueAtTime(freq, now + idx * 0.1)
+      gain.gain.setValueAtTime(0.0001, now + idx * 0.1)
+      gain.gain.linearRampToValueAtTime(0.08, now + idx * 0.1 + 0.015)
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.1 + 0.22)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(now + idx * 0.1)
+      osc.stop(now + idx * 0.1 + 0.24)
+    })
+    setTimeout(() => { void ctx.close() }, 500)
+  } catch {
+    // 浏览器未解锁音频或无痕受限时静默忽略
+  }
+}
+
+function handleSnooze(): void {
+  const invite = activeInvite.value
+  if (!invite) return
+  const next = new Set(snoozedIds.value)
+  next.add(invite.id)
+  snoozedIds.value = next
+}
+
+function handleReopen(): void {
+  const invite = minimizedInvite.value
+  if (!invite) return
+  const next = new Set(snoozedIds.value)
+  next.delete(invite.id)
+  snoozedIds.value = next
+}
 
 async function handleAccept(): Promise<void> {
   const invite = activeInvite.value
@@ -95,6 +155,17 @@ watch(
   { immediate: true },
 )
 
+// 新战书到达时轻响一次提示音
+watch(
+  () => activeInvite.value?.id,
+  (id) => {
+    if (!id || alertedIds.has(id)) return
+    alertedIds.add(id)
+    playInviteChime()
+  },
+  { immediate: true },
+)
+
 // 监听：我方发起的挑战被对方应战 -> 自动直接开局！
 watch(
   () => duels.readyToLaunchDuel,
@@ -119,6 +190,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
+    <!-- 全屏战书提醒弹窗 -->
     <div
       v-if="activeInvite"
       class="fixed inset-0 z-[70] flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
@@ -137,9 +209,11 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="inline-flex size-7 items-center justify-center text-ink-faint transition-colors hover:text-ink"
-              aria-label="暂不应战"
+              title="稍后处理"
+              aria-label="稍后处理"
               :disabled="responding"
-              @click="handleDecline"
+              data-duel-snooze
+              @click="handleSnooze"
             >
               <X :size="16" aria-hidden="true" />
             </button>
@@ -194,5 +268,17 @@ onBeforeUnmount(() => {
         </ReceiptPaper>
       </div>
     </div>
+
+    <!-- 收起态战书角标：记账中途不打断，随时一键重开应战 -->
+    <button
+      v-else-if="minimizedInvite"
+      type="button"
+      class="fixed top-[calc(0.75rem+env(safe-area-inset-top))] right-3 z-[65] inline-flex items-center gap-1.5 border-2 border-ink bg-paper px-3 py-1.5 font-mono text-[0.75rem] font-medium text-ink shadow-md transition-transform active:scale-95"
+      data-duel-minimized-pill
+      @click="handleReopen"
+    >
+      <BellRing :size="13" class="animate-pulse" aria-hidden="true" />
+      <span>{{ minimizedInvite.challengerName }} 的战书</span>
+    </button>
   </Teleport>
 </template>
