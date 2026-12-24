@@ -12,23 +12,52 @@ import type {
   SubscriptionSummaryDto,
 } from './contracts.ts'
 
-const DAY_MS = 86_400_000
-
 const MONTHLY_STEP: Partial<Record<SubscriptionCycle, number>> = {
   monthly: 1,
   quarterly: 3,
   semiannual: 6,
 }
 
+const MONTH_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const
+
+function parse2(s: string, offset: number): number {
+  return (s.charCodeAt(offset) - 48) * 10 + (s.charCodeAt(offset + 1) - 48)
+}
+
+function parse4(s: string, offset: number): number {
+  return (
+    (s.charCodeAt(offset) - 48) * 1000 +
+    (s.charCodeAt(offset + 1) - 48) * 100 +
+    (s.charCodeAt(offset + 2) - 48) * 10 +
+    (s.charCodeAt(offset + 3) - 48)
+  )
+}
+
+/** 格里高利历纯整数天数算法（零 Date 分配，与 Unix epoch 对齐）。 */
 function toOrdinal(dateKey: string): number {
-  const year = Number(dateKey.slice(0, 4))
-  const month = Number(dateKey.slice(5, 7))
-  const day = Number(dateKey.slice(8, 10))
-  return Math.round(Date.UTC(year, month - 1, day) / DAY_MS)
+  let y = parse4(dateKey, 0)
+  const m = parse2(dateKey, 5)
+  const d = parse2(dateKey, 8)
+  if (m <= 2) y -= 1
+  const era = Math.floor(y / 400)
+  const yoe = y - era * 400
+  const doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy
+  return era * 146097 + doe - 719468
 }
 
 function fromOrdinal(ordinal: number): string {
-  return new Date(ordinal * DAY_MS).toISOString().slice(0, 10)
+  const z = ordinal + 719468
+  const era = Math.floor(z / 146097)
+  const doe = z - era * 146097
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365)
+  let y = yoe + era * 400
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100))
+  const mp = Math.floor((5 * doy + 2) / 153)
+  const d = doy - Math.floor((153 * mp + 2) / 5) + 1
+  const m = mp + (mp < 10 ? 3 : -9)
+  if (m <= 2) y += 1
+  return `${y}-${m < 10 ? '0' : ''}${m}-${d < 10 ? '0' : ''}${d}`
 }
 
 function weekdayOf(ordinal: number): number {
@@ -36,15 +65,13 @@ function weekdayOf(ordinal: number): number {
 }
 
 function daysInMonth(year: number, month: number): number {
-  return new Date(Date.UTC(year, month, 0)).getUTCDate()
-}
-
-function pad2(value: number): string {
-  return String(value).padStart(2, '0')
+  if (month === 2 && (year & 3) === 0 && (year % 100 !== 0 || year % 400 === 0)) return 29
+  return MONTH_DAYS[month] ?? 30
 }
 
 function clampDate(year: number, month: number, day: number): string {
-  return `${year}-${pad2(month)}-${pad2(Math.min(day, daysInMonth(year, month)))}`
+  const clamped = Math.min(day, daysInMonth(year, month))
+  return `${year}-${month < 10 ? '0' : ''}${month}-${clamped < 10 ? '0' : ''}${clamped}`
 }
 
 /** 两个 YYYY-MM-DD 日期之差（target - base，单位天）。 */

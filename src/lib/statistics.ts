@@ -6,24 +6,29 @@ export function sideAmount(point: { expenseCents: number; incomeCents: number },
   return side === 'expense' ? point.expenseCents : point.incomeCents
 }
 
-/** 未来日期不计入已过天数与日均；最高日只认有金额的日期。 */
+/** 未来日期不计入已过天数与日均；最高日只认有金额的日期（同额取最早日）。 */
 export function analyzeDays(daily: DailyPointDto[], side: StatsSide, today: string) {
-  const observed = daily.filter((day) => day.date <= today).sort((a, b) => a.date.localeCompare(b.date))
+  let observedDays = 0
   let activeDays = 0
   let amountCents = 0
   let peakDay: { date: string; value: number } | null = null
-  for (const day of observed) {
-    const value = sideAmount(day, side)
+  for (let i = 0; i < daily.length; i += 1) {
+    const day = daily[i]!
+    if (day.date > today) continue
+    observedDays += 1
+    const value = side === 'expense' ? day.expenseCents : day.incomeCents
     amountCents += value
     if (value > 0) {
       activeDays += 1
-      if (peakDay === null || value > peakDay.value) peakDay = { date: day.date, value }
+      if (peakDay === null || value > peakDay.value || (value === peakDay.value && day.date < peakDay.date)) {
+        peakDay = { date: day.date, value }
+      }
     }
   }
   return {
-    observedDays: observed.length,
+    observedDays,
     activeDays,
-    averageDailyCents: observed.length === 0 ? null : Math.round(amountCents / observed.length),
+    averageDailyCents: observedDays === 0 ? null : Math.round(amountCents / observedDays),
     peakDay,
   }
 }

@@ -9,12 +9,36 @@ const yuanFormatter = new Intl.NumberFormat('zh-CN', {
   useGrouping: true,
 })
 
+const TWO_DIGITS = Array.from({ length: 100 }, (_, i) => (i < 10 ? `0${i}` : String(i)))
+
 /**
  * 整数分 → 显示用字符串，不带符号。
  * 例：328050 → "3,280.50"
+ * 整数分走纯整数快路径，比 Intl.NumberFormat 快一个数量级以上且输出完全等价。
  */
 export function formatYuan(cents: number): string {
-  return yuanFormatter.format(Math.abs(cents) / 100)
+  if (!Number.isSafeInteger(cents)) {
+    return yuanFormatter.format(Math.abs(cents) / 100)
+  }
+  const abs = cents < 0 ? -cents : cents
+  const whole = Math.floor(abs / 100)
+  const frac = abs - whole * 100
+  const fracStr = TWO_DIGITS[frac]!
+  if (whole < 1000) return `${whole}.${fracStr}`
+  if (whole < 1_000_000) {
+    const hi = Math.floor(whole / 1000)
+    const lo = whole - hi * 1000
+    const loStr = lo < 10 ? `00${lo}` : lo < 100 ? `0${lo}` : String(lo)
+    return `${hi},${loStr}.${fracStr}`
+  }
+  const s = String(whole)
+  const len = s.length
+  const first = len % 3 || 3
+  let out = s.slice(0, first)
+  for (let i = first; i < len; i += 3) {
+    out += `,${s.slice(i, i + 3)}`
+  }
+  return `${out}.${fracStr}`
 }
 
 /** 负数（U+2212）。比 ASCII 连字符长、也更居中，等宽列里读起来更稳。 */
