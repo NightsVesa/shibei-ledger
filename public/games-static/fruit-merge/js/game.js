@@ -455,6 +455,7 @@
       this.bgCache = null;
 
       this.balls = [];
+      this.merges = [];
       this.particles = [];
       this.rings = [];
       this.popups = [];
@@ -495,6 +496,7 @@
       const rect = this.canvas.getBoundingClientRect();
       if (rect.width < 10 || rect.height < 10) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (this.bgCache && this.dpr === dpr && this.w === rect.width && this.h === rect.height) return;
       this.dpr = dpr;
       this.canvas.width = Math.round(rect.width * dpr);
       this.canvas.height = Math.round(rect.height * dpr);
@@ -530,10 +532,7 @@
         b.x = Math.max(b.r, Math.min(this.w - b.r, b.x));
         b.y = Math.min(this.h - b.r, b.y);
       }
-      // 预热最常见前 6 级水果雪碧图，首帧零卡顿
-      for (let t = 0; t <= 5; t += 1) {
-        getFruitSprite(this.radiusFor(t), t, false, dpr);
-      }
+      requestTick();
     }
 
     clientToLocalX(clientX) {
@@ -554,6 +553,7 @@
         this.activePointerId = e.pointerId;
         this.pointerActive = true;
         this.aimX = this.clientToLocalX(e.clientX);
+        requestTick();
         try { this.canvas.setPointerCapture(e.pointerId); } catch (_) {}
       };
       const onMove = (e) => {
@@ -561,6 +561,7 @@
         if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
         if (this.pointerActive || e.pointerType === 'mouse') {
           this.aimX = this.clientToLocalX(e.clientX);
+          requestTick();
         }
       };
       const onUp = (e) => {
@@ -602,6 +603,7 @@
 
     drop() {
       if (roundOver || this.dead || this.cooldown > 0) return false;
+      requestTick();
       const tier = this.currentTier;
       const r = this.radiusFor(tier);
       const x = Math.max(r + 4, Math.min(this.w - r - 4, this.aimX));
@@ -655,6 +657,7 @@
 
     shakeJar() {
       if (this.balls.length === 0) return false;
+      requestTick();
       this.shakeTimer = 0.35;
       for (const b of this.balls) {
         b.vx += (Math.random() - 0.5) * 320;
@@ -681,12 +684,14 @@
       for (const b of removed) {
         this.spawnBurst(b.x, b.y, FRUITS[b.tier].juice, 8);
       }
+      requestTick();
       audio.playPop(3);
       showToast(this.toastEl, `✨ 清除了 ${removed.length} 颗小果！`);
       return true;
     }
 
     swapFruit() {
+      requestTick();
       const old = this.currentTier;
       this.currentTier = (old + 1 + Math.floor(Math.random() * 3)) % 5;
       if (!this.compact) renderNextPreview(this.currentTier);
@@ -721,6 +726,14 @@
         life: 0.85,
         maxLife: 0.85,
       });
+    }
+
+    // 只让空罐或已落底的水果休眠，堆叠、超线和连击计时仍需持续模拟。
+    needsSimulation() {
+      if (this.cooldown > 0 || this.comboTimer > 0 || this.dangerTimer > 0 || this.shakeTimer > 0 ||
+          this.rings.length || this.particles.length || this.popups.length) return true;
+      return this.balls.some(b => b.age < 0.9 || b.y + b.r < this.h - 0.001 ||
+        Math.abs(b.vx) > 0.001 || b.vy !== 0 || b.pop > 1);
     }
 
     step(dt) {
@@ -780,7 +793,8 @@
         }
 
         // Pairwise collision + merge detection
-        const merges = [];
+        const merges = this.merges;
+        merges.length = 0;
         for (let i = 0; i < len; i += 1) {
           const a = balls[i];
           if (a.merged) continue;
@@ -1122,6 +1136,8 @@
     const opts = options || {};
     clearJars();
     roundOver = false;
+    lastFrameTs = 0;
+    requestTick();
     currentMode = mode;
     dom.modal.classList.add('hidden');
 
@@ -1170,10 +1186,6 @@
         onOverflow: () => finishDuel('p1', `${params.p2} 的水果罐溢出啦！`),
       });
 
-      requestAnimationFrame(() => {
-        if (p1Jar) p1Jar.resize();
-        if (p2Jar) p2Jar.resize();
-      });
       return;
     }
 
@@ -1222,9 +1234,6 @@
     });
 
     renderNextPreview(soloJar.currentTier);
-    requestAnimationFrame(() => {
-      if (soloJar) soloJar.resize();
-    });
   }
 
   function renderStats(items) {
@@ -1360,6 +1369,10 @@
   // ===== Main Loop (Visibility-Aware RAF) =====
   let rafId = 0;
 
+  function requestTick() {
+    if (!rafId && !document.hidden) rafId = requestAnimationFrame(tick);
+  }
+
   function tick(ts) {
     rafId = 0;
     if (document.hidden) return;
@@ -1388,8 +1401,9 @@
 
     if (currentMode === 'duel-local') {
       if (!roundOver) {
+        const previous = Math.ceil(roundTimeLeft);
         roundTimeLeft = Math.max(0, roundTimeLeft - dt);
-        dom.duelTimer.textContent = `${Math.ceil(roundTimeLeft)}s`;
+        if (previous !== Math.ceil(roundTimeLeft)) dom.duelTimer.textContent = `${Math.ceil(roundTimeLeft)}s`;
         if (roundTimeLeft <= 0) {
           finishDuel(null, '90 秒时间到！');
         }
@@ -1401,9 +1415,12 @@
     } else if (soloJar) {
       if (!roundOver) {
         if (currentMode === 'duel-seed') {
+          const previous = Math.ceil(roundTimeLeft);
           roundTimeLeft = Math.max(0, roundTimeLeft - dt);
-          dom.seedTimer.textContent = `${Math.ceil(roundTimeLeft)}s`;
-          updateSeedProgressUI(soloJar.score);
+          if (previous !== Math.ceil(roundTimeLeft)) {
+            dom.seedTimer.textContent = `${Math.ceil(roundTimeLeft)}s`;
+            if (!activeChallenge) updateSeedProgressUI(soloJar.score);
+          }
           if (roundTimeLeft <= 0) {
             finishSoloOrSeed('90 秒倒计时结束！');
           }
@@ -1413,7 +1430,12 @@
       soloJar.render();
     }
 
-    rafId = requestAnimationFrame(tick);
+    if (!roundOver && (currentMode !== 'solo' || keyState.a || keyState.d ||
+        keyState.left || keyState.right || soloJar.needsSimulation())) {
+      requestTick();
+    } else {
+      lastFrameTs = 0;
+    }
   }
 
   document.addEventListener('visibilitychange', () => {
@@ -1421,7 +1443,7 @@
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     } else if (!rafId) {
       lastFrameTs = 0;
-      rafId = requestAnimationFrame(tick);
+      requestTick();
     }
   });
 
@@ -1514,6 +1536,7 @@
     if (e.key === 'ArrowRight') { keyState.right = true; e.preventDefault(); }
 
     if (roundOver) return;
+    if (keyState.a || keyState.d || keyState.left || keyState.right) requestTick();
     if (currentMode === 'duel-local') {
       if (e.key === ' ' || e.key === 's' || e.key === 'S') {
         e.preventDefault();
@@ -1548,5 +1571,4 @@
   updateSfxButtons();
   startMode(currentMode, { seed: currentSeed, keepSeed: true });
   kit.postBridge(GAME_ID, 'ready', { mode: currentMode });
-  requestAnimationFrame(tick);
 })(window);

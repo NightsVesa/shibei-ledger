@@ -41,6 +41,8 @@
   };
 
   const ctx = dom.canvas.getContext('2d');
+  const rink = document.createElement('canvas');
+  let rinkDirty = true;
 
   // Logical rink dimensions (dynamically matched to canvas ratio for full-bleed crispness)
   let W = 360;
@@ -64,6 +66,7 @@
   let shakeTimer = 0;
   let goalFlash = { color: '#38bdf8', alpha: 0 };
   let lastTs = 0;
+  let rafId = 0;
 
   const p1 = {
     x: 180, y: 520, vx: 0, vy: 0,
@@ -116,6 +119,9 @@
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     dom.canvas.width = Math.round(rect.width * dpr);
     dom.canvas.height = Math.round(rect.height * dpr);
+    rink.width = dom.canvas.width;
+    rink.height = dom.canvas.height;
+    rinkDirty = true;
     W = rect.width;
     H = rect.height;
     PAD = Math.max(10, Math.round(Math.min(W, H) * 0.032));
@@ -129,6 +135,7 @@
     clampMallet(p2, false);
     puck.x = Math.max(PAD + PUCK_R, Math.min(W - PAD - PUCK_R, puck.x));
     puck.y = Math.max(PAD + PUCK_R, Math.min(H - PAD - PUCK_R, puck.y));
+    if (matchOver) render();
   }
 
   function clampMallet(m, isBottom) {
@@ -235,6 +242,13 @@
   }
 
   function startMatch() {
+    if (!rafId) {
+      lastTs = 0;
+      rafId = requestAnimationFrame(loop);
+    }
+    goalFlash.alpha = shakeTimer = 0;
+    sparks.length = rings.length = 0;
+    rinkDirty = true;
     matchOver = false;
     p1Score = 0;
     p2Score = 0;
@@ -247,7 +261,6 @@
     dom.modal.classList.add('hidden');
     resetPositions('center');
     syncTopBarUI();
-    syncBuffChips();
 
     pauseTimer = 1.1;
     audio.playCountdown(true);
@@ -256,6 +269,7 @@
 
   function handleGoal(scorer) {
     if (matchOver) return;
+    rinkDirty = true;
     if (scorer === 'p1') p1Score += 1;
     else p2Score += 1;
 
@@ -490,6 +504,7 @@
   }
 
   function applyPowerup(pu) {
+    rinkDirty = true;
     const owner = puck.lastHit === 'p2' ? 'p2' : 'p1';
     const opp = owner === 'p1' ? p2 : p1;
     const self = owner === 'p1' ? p1 : p2;
@@ -538,20 +553,24 @@
 
     // Update buff timers
     let buffChanged = false;
-    [p1, p2].forEach((m, idx) => {
+    for (let idx = 0; idx < 2; idx++) {
+      const m = idx === 0 ? p1 : p2;
       if (m.bigTimer > 0) {
+        const seconds = Math.ceil(m.bigTimer);
         m.bigTimer = Math.max(0, m.bigTimer - dt);
         if (m.bigTimer === 0) {
           m.r = BASE_MALLET_R;
           clampMallet(m, idx === 0);
         }
-        buffChanged = true;
+        if (seconds !== Math.ceil(m.bigTimer)) buffChanged = true;
       }
       if (m.wideGoalTimer > 0) {
+        const seconds = Math.ceil(m.wideGoalTimer);
         m.wideGoalTimer = Math.max(0, m.wideGoalTimer - dt);
-        buffChanged = true;
+        if (m.wideGoalTimer === 0) rinkDirty = true;
+        if (seconds !== Math.ceil(m.wideGoalTimer)) buffChanged = true;
       }
-    });
+    }
     if (puck.turboTimer > 0) puck.turboTimer = Math.max(0, puck.turboTimer - dt);
     if (buffChanged) syncBuffChips();
 
@@ -739,16 +758,10 @@
     ctx.restore();
   }
 
-  function render() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // 冰面、比分和发光边框仅在尺寸、模式、比分或球门宽度变化时重绘。
+  function paintRink(ctx, dpr, p1GoalHalf, p2GoalHalf) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-
-    ctx.save();
-    if (shakeTimer > 0) {
-      const amp = shakeTimer * 16;
-      ctx.translate((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp);
-    }
 
     // Rink surface subtle grid
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.05)';
@@ -788,10 +801,6 @@
     ctx.beginPath();
     ctx.arc(W * 0.5, H * 0.5, Math.min(W, H) * 0.14, 0, Math.PI * 2);
     ctx.stroke();
-
-    // Rink neon borders with goal cutouts
-    const p1GoalHalf = (p1.wideGoalTimer > 0 ? BASE_GOAL_W * 1.36 : BASE_GOAL_W) * 0.5;
-    const p2GoalHalf = (p2.wideGoalTimer > 0 ? BASE_GOAL_W * 1.36 : BASE_GOAL_W) * 0.5;
 
     // Top half border (Cyan)
     ctx.save();
@@ -840,6 +849,25 @@
     ctx.arc(W * 0.5, H - PAD, p1GoalHalf, Math.PI, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
+
+  }
+
+  function render() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const p1GoalHalf = (p1.wideGoalTimer > 0 ? BASE_GOAL_W * 1.36 : BASE_GOAL_W) * 0.5;
+    const p2GoalHalf = (p2.wideGoalTimer > 0 ? BASE_GOAL_W * 1.36 : BASE_GOAL_W) * 0.5;
+    if (rinkDirty) {
+      paintRink(rink.getContext('2d'), dpr, p1GoalHalf, p2GoalHalf);
+      rinkDirty = false;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.save();
+    if (shakeTimer > 0) {
+      const amp = shakeTimer * 16;
+      ctx.translate((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp);
+    }
+    ctx.drawImage(rink, 0, 0, W, H);
 
     // Goal laser glow pulse at both goal mouths
     const laserPulse = 0.32 + Math.sin(performance.now() * 0.006) * 0.16;
@@ -961,7 +989,8 @@
     lastTs = ts;
     step(dt);
     render();
-    requestAnimationFrame(loop);
+    rafId = !matchOver || sparks.length || rings.length || goalFlash.alpha > 0
+      ? requestAnimationFrame(loop) : 0;
   }
 
   // ===== Button & Keyboard Bindings =====
@@ -1041,5 +1070,4 @@
   resize();
   startMatch();
   kit.postBridge(GAME_ID, 'ready', { mode: isTwoPlayer ? 'duel-local' : 'solo' });
-  requestAnimationFrame(loop);
 })(window);
