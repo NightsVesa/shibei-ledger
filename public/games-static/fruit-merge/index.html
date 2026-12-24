@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>合成大西瓜 · 爆爽版</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- 顶部栏（单人 / 好友同种子 PK 模式下显示） -->
+    <header id="solo-hud" class="top-hud">
+      <div class="hud-left">
+        <div class="score-card">
+          <span class="score-label">得分</span>
+          <strong id="solo-score" class="score-num">0</strong>
+        </div>
+        <div class="score-card best-card">
+          <span class="score-label" id="solo-best-label">最高</span>
+          <strong id="solo-best" class="score-num">0</strong>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div class="next-pill">
+          <span class="next-label">下个</span>
+          <canvas id="next-preview" width="36" height="36" aria-label="下一个水果"></canvas>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <button id="btn-mode-toggle" type="button" class="pill-btn" title="切换单人/双人对战">⚔️ 双人</button>
+        <button id="btn-sfx" type="button" class="icon-btn" title="音效开关" aria-label="音效开关">🔊</button>
+        <button id="btn-restart" type="button" class="icon-btn" title="重开一局" aria-label="重开一局">↻</button>
+      </div>
+    </header>
+
+    <!-- 好友同种子 PK 进度条 -->
+    <div id="seed-banner" class="seed-banner hidden">
+      <div class="seed-row">
+        <span id="seed-rival-text">好友同种子 PK · 限时 90s</span>
+        <strong id="seed-timer" class="seed-timer">90s</strong>
+      </div>
+      <div class="seed-bar-track">
+        <div id="seed-bar-fill" class="seed-bar-fill"></div>
+      </div>
+    </div>
+
+    <!-- 单人进化图鉴条 -->
+    <div id="evo-strip" class="evo-strip" aria-label="水果合成路线"></div>
+
+    <!-- 单人 / 种子 PK 主画布舞台 -->
+    <main id="solo-stage" class="solo-stage">
+      <canvas id="solo-canvas"></canvas>
+      <div id="solo-toast" class="float-toast hidden"></div>
+    </main>
+
+    <!-- 单人底部免广道具栏 -->
+    <footer id="solo-boosters" class="booster-bar">
+      <button id="btn-shake" type="button" class="booster-btn booster-amber">
+        <span class="booster-ico">📳</span>
+        <span class="booster-txt">摇一摇</span>
+        <span id="cnt-shake" class="booster-cnt">2</span>
+      </button>
+      <button id="btn-clean" type="button" class="booster-btn booster-mint">
+        <span class="booster-ico">✨</span>
+        <span class="booster-txt">清小果</span>
+        <span id="cnt-clean" class="booster-cnt">2</span>
+      </button>
+      <button id="btn-swap" type="button" class="booster-btn booster-rose">
+        <span class="booster-ico">🔄</span>
+        <span class="booster-txt">换一果</span>
+        <span id="cnt-swap" class="booster-cnt">3</span>
+      </button>
+      <button id="btn-seed-pk" type="button" class="booster-btn booster-violet">
+        <span class="booster-ico">🏆</span>
+        <span class="booster-txt">限时PK</span>
+        <span class="booster-cnt">90s</span>
+      </button>
+    </footer>
+
+    <!-- 双人同屏对战主容器 -->
+    <section id="duel-stage" class="duel-stage hidden">
+      <div id="p2-panel" class="duel-half p2-half face-flip">
+        <canvas id="p2-canvas"></canvas>
+        <div id="p2-toast" class="half-toast hidden"></div>
+        <div class="half-tag p2-tag">
+          <span id="p2-name-tag">蓝方</span>
+          <span class="half-key-hint">← → / Enter</span>
+        </div>
+      </div>
+
+      <div class="duel-divider">
+        <div class="duel-score-pill p1-pill">
+          <span id="duel-p1-name">红方</span>
+          <strong id="duel-p1-score">0</strong>
+        </div>
+        <div class="duel-mid-controls">
+          <span id="duel-timer" class="duel-clock">90s</span>
+          <button id="btn-flip" type="button" class="mini-ctrl" title="切换面对面翻转/直立视角">🔄</button>
+          <button id="btn-duel-sfx" type="button" class="mini-ctrl" title="音效开关">🔊</button>
+          <button id="btn-duel-restart" type="button" class="mini-ctrl" title="重新对战">↻</button>
+          <button id="btn-back-solo" type="button" class="mini-ctrl" title="切回单人模式">单人</button>
+        </div>
+        <div class="duel-score-pill p2-pill">
+          <strong id="duel-p2-score">0</strong>
+          <span id="duel-p2-name">蓝方</span>
+        </div>
+      </div>
+
+      <div id="p1-panel" class="duel-half p1-half">
+        <canvas id="p1-canvas"></canvas>
+        <div id="p1-toast" class="half-toast hidden"></div>
+        <div class="half-tag p1-tag">
+          <span id="p1-name-tag">红方</span>
+          <span class="half-key-hint">A D / Space</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 结算弹窗 -->
+    <div id="result-modal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div id="modal-badge" class="modal-badge">本局结算</div>
+        <h2 id="modal-title" class="modal-title">大丰收！</h2>
+        <p id="modal-desc" class="modal-desc">继续冲刺金冠大西瓜</p>
+        <div id="modal-stats" class="modal-stats"></div>
+        <div class="modal-actions">
+          <button id="btn-modal-share" type="button" class="cta-btn cta-amber hidden">📩 复制好友同种子战书</button>
+          <button id="btn-modal-primary" type="button" class="cta-btn cta-green">再来一局</button>
+          <button id="btn-modal-secondary" type="button" class="ghost-btn">切换模式</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="../_shared/arcade-kit.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>
