@@ -27,6 +27,7 @@
   function disposeModel(root) {
     const resources = new Set();
     root.traverse((obj) => {
+      if (obj.userData.sharedScooterPart) return;
       if (obj.isMesh) resources.add(obj.geometry);
       if (obj.material) {
         for (const mat of [].concat(obj.material)) resources.add(mat);
@@ -101,6 +102,7 @@
 
     rafId: null,
     lastTs: 0,
+    nextShadowAt: 0,
 
     currentLevel: 1,
     highestUnlocked: 1,
@@ -194,6 +196,7 @@
       });
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.autoUpdate = false;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.renderer.outputEncoding = THREE.sRGBEncoding;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -213,8 +216,8 @@
       const sun = new THREE.DirectionalLight(0xfff4dc, 1.15);
       sun.position.set(-14, 34, 10);
       sun.castShadow = true;
-      sun.shadow.mapSize.width = 2048;
-      sun.shadow.mapSize.height = 2048;
+      const shadowSize = Math.min(window.innerWidth, window.innerHeight) <= 500 ? 1024 : 2048;
+      sun.shadow.mapSize.set(shadowSize, shadowSize);
       sun.shadow.camera.near = 6;
       sun.shadow.camera.far = 75;
       const d = 18;
@@ -762,12 +765,15 @@
       this.camera.updateProjectionMatrix();
 
       this._fitCamera(W, H);
+      this.state.projectionDirty = true;
+      this.renderer.shadowMap.needsUpdate = true;
     },
 
     _fitCamera(W, H) {
       const st = this.state;
       const { maxX, maxZ, dockZ, lotCenterZ, dockSlots } = st.geom;
       const stage = this.canvas.getBoundingClientRect();
+      st.stageRect = stage;
       const top = document.querySelector('.floating-hud-top').getBoundingClientRect().bottom - stage.top + 39;
       const bottom = document.querySelector('.floating-powerups').getBoundingClientRect().top - stage.top - 44;
       const camera = this.camera;
@@ -1606,12 +1612,19 @@
       }, 320);
     },
 
-    /* ---------------- Main 60fps 3D Loop ---------------- */
+    /* ---------------- Main 3D Loop ---------------- */
     loop(ts) {
       const dt = Math.min(0.05, Math.max(0.001, (ts - this.lastTs) / 1000));
       this.lastTs = ts;
 
       this.update(dt);
+      // 静止车阵只有乘客和挂锁轻微摆动。行车、消除与道具动画期间逐帧更新阴影。
+      const st = this.state;
+      if (ts >= this.nextShadowAt || st.boardingRiders.length || st.particles3D.length ||
+          st.bikes.some(b => b.status === 'driving' || b.status === 'clearing' || b.bonkTimer > 0 || b.jiggleTimer > 0)) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+      if (this.renderer.shadowMap.needsUpdate) this.nextShadowAt = ts + 120;
       this.renderer.render(this.scene, this.camera);
 
       this.rafId = requestAnimationFrame((t) => this.loop(t));
@@ -1622,7 +1635,8 @@
       st.time += dt;
       if (st.phase === 'playing') st.levelElapsed += dt;
 
-      if (st.camBasePos && st.camLookAt) {
+      if (st.screenShake > 0 || st.cameraShaking) {
+        st.cameraShaking = st.screenShake > 0.01;
         if (st.screenShake > 0.01) {
           st.screenShake = Math.max(0, st.screenShake - dt * 2.8);
           const m = st.screenShake * 0.42;
@@ -1632,9 +1646,12 @@
             st.camBasePos.z + (Math.random() - 0.5) * m
           );
         } else {
+          st.screenShake = 0;
           this.camera.position.copy(st.camBasePos);
         }
         this.camera.lookAt(st.camLookAt);
+        this.camera.updateMatrixWorld();
+        st.projectionDirty = true;
       }
 
       if (st.comboTimer > 0) {
@@ -1811,6 +1828,7 @@
           b.model.root.position.set(b.wx, 0.04, b.wz);
           b.model.root.rotation.set(0, b.yaw, 0);
         } else if (b.status === 'curb') {
+          if (st.tutorialBikeId === b.id) st.projectionDirty = true;
           const slot = st.geom.curbSlots[b.curbSlotIndex];
           if (slot) {
             b.wx = lerp(b.wx, slot.x, Math.min(1, dt * 15));
@@ -1873,7 +1891,7 @@
 
     _projectToScreen(x, y, z) {
       const v = new THREE.Vector3(x, y, z).project(this.camera);
-      const rect = this.canvas.getBoundingClientRect();
+      const rect = this.state.stageRect;
       return {
         x: (v.x * 0.5 + 0.5) * rect.width,
         y: (-v.y * 0.5 + 0.5) * rect.height,
@@ -1885,7 +1903,7 @@
     _updateProjectedOverlays(dt) {
       const st = this.state;
 
-      if (st.rushBadgeEl && st.riderQueue.length) {
+      if (st.projectionDirty && st.rushBadgeEl && st.riderQueue.length) {
         const front = st.geom.queuePositions[0];
         const pt = this._projectToScreen(front.x, 2.24, front.z - 0.46);
         // Keep the order badge clear of the street sign on narrow phones.
@@ -1895,7 +1913,7 @@
         st.rushBadgeEl.style.transform = 'translate(-50%, -100%) translate(' + x + 'px,' + (pt.y - 4) + 'px)';
       }
 
-      if (st.tutorialBikeId !== null) {
+      if (st.projectionDirty && st.tutorialBikeId !== null) {
         const bike = this._getBikeById(st.tutorialBikeId);
         const pt = this._projectToScreen(bike.wx, 1.18, bike.wz);
         const along = this._projectToScreen(bike.wx - Math.sin(bike.yaw), 1.18, bike.wz - Math.cos(bike.yaw));
@@ -1906,6 +1924,7 @@
         st.tutorialEl.style.transform = `translate(-50%, -50%) translate(${pt.x}px, ${pt.y}px) rotate(${angle}rad) scale(${length / 90}, ${width / 46})`;
       }
 
+      st.projectionDirty = false;
       for (let i = st.popups.length - 1; i >= 0; i--) {
         const pop = st.popups[i];
         pop.life -= dt;
@@ -1971,6 +1990,7 @@
 
     _syncOrder() {
       const st = this.state;
+      st.projectionDirty = true;
       const front = st.riderQueue[0];
       const badge = st.rushBadgeEl;
       const tip = document.getElementById('guide-line');

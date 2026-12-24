@@ -312,10 +312,12 @@
     return batch;
   }
 
-  function createScooter(theme, hasTarp, lockCount) {
-    const root = new THREE.Group();
+  // 六种固定涂装各合批一次。克隆只复制场景节点，几何体和材质由模板持有。
+  const scooterBodies = new Map();
+  function scooterBody(theme) {
+    const cached = scooterBodies.get(theme.id);
+    if (cached) return cached.clone();
     const visual = new THREE.Group();
-    root.add(visual);
 
     const bodyCol = srgbColor(theme.body);
     const mainMat = new THREE.MeshStandardMaterial({ color: bodyCol, roughness: 0.26, metalness: 0.08 });
@@ -523,7 +525,15 @@
     }
 
     batchPaint(visual);
-    // The cover hides all paint and the model-specific trim until it is revealed.
+    arrow.name = 'direction';
+    enableShadow(visual);
+    arrow.castShadow = false;
+    for (const mesh of visual.children) mesh.userData.sharedScooterPart = true;
+    scooterBodies.set(theme.id, visual);
+    return visual.clone();
+  }
+
+  function createTarp() {
     const tarpGroup = new THREE.Group();
     const tarpArrowTex = createBoxArrowTexture('#94a3b8', null);
     const tarpShell = new THREE.Mesh(roundedBox(1.17, 1.32, 2.47, 0.41), toyMat(0x758ca7, 0.76));
@@ -543,17 +553,12 @@
     qSprite.scale.set(0.85, 0.85, 1);
     qSprite.position.set(0, 1.78, 0.53);
     tarpGroup.add(qSprite);
-    tarpGroup.visible = !!hasTarp;
-    visual.add(tarpGroup);
+    enableShadow(tarpGroup);
+    tarpArrow.castShadow = false;
+    return { tarpGroup, qSprite };
+  }
 
-    // Hide colorful body underneath while tarp is active so player truly sees mystery tarp!
-    if (hasTarp) {
-      visual.children.forEach((ch) => {
-        if (ch !== tarpGroup) ch.visible = false;
-      });
-    }
-
-    // --- Iron-Chain Lock Group (visible over colorful scooter so player can plan ahead!) ---
+  function createChain(lockCount) {
     const lockGroup = new THREE.Group();
     const chainMat = toyMat(0x334155, 0.35, 0.65);
     const bar1 = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.14, 0.14), chainMat);
@@ -572,8 +577,21 @@
     lockSprite.scale.set(0.82, 0.82, 1);
     lockSprite.position.set(0, 2.34, -0.18);
     lockGroup.add(bar1, bar2, padBody, padShackle, lockSprite);
-    lockGroup.visible = (lockCount || 0) > 0;
-    visual.add(lockGroup);
+    enableShadow(lockGroup);
+    return { lockGroup, lockSprite };
+  }
+
+  function createScooter(theme, hasTarp, lockCount) {
+    const root = new THREE.Group();
+    const visual = new THREE.Group();
+    root.add(visual);
+    const body = scooterBody(theme);
+    body.visible = !hasTarp;
+    visual.add(body);
+    const { tarpGroup, qSprite } = hasTarp ? createTarp() : {};
+    const { lockGroup, lockSprite } = lockCount > 0 ? createChain(lockCount) : {};
+    if (tarpGroup) visual.add(tarpGroup);
+    if (lockGroup) visual.add(lockGroup);
 
     // Tight accurate hitbox matching the physical scooter hull (eliminates elevated click offset!)
     const hitGeo = new THREE.BoxGeometry(1.18, 1.25, 2.38);
@@ -587,7 +605,6 @@
     riderAnchor.position.set(0, 0.88, 0.06);
     visual.add(riderAnchor);
 
-    enableShadow(visual);
     // A soft contact shadow keeps the tyres visually connected to the ground.
     if (!signTexCache.contact) {
       const c = document.createElement('canvas');
@@ -606,8 +623,6 @@
     contact.rotation.x = -Math.PI / 2;
     contact.position.y = 0.032;
     root.add(contact);
-    arrow.castShadow = false;
-    tarpArrow.castShadow = false;
 
     return {
       root,
@@ -618,7 +633,7 @@
       lockGroup,
       lockSprite,
       riderAnchor,
-      arrow,
+      arrow: body.getObjectByName('direction'),
       updateLockCount(cnt) {
         lockGroup.visible = cnt > 0;
         if (cnt > 0) {
@@ -627,9 +642,7 @@
         }
       },
       revealVisual() {
-        visual.children.forEach((ch) => {
-          if (ch !== tarpGroup && ch !== lockGroup) ch.visible = true;
-        });
+        body.visible = true;
       },
     };
   }

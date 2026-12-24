@@ -27,9 +27,9 @@ const GAME_ASSET_MANIFEST: Readonly<Record<string, readonly string[]>> = {
     '/games-static/ebike-parking-jam/lib/three.min.js',
     '/games-static/ebike-parking-jam/js/audio.js?v=8',
     '/games-static/ebike-parking-jam/js/levels.js?v=9',
-    '/games-static/ebike-parking-jam/js/models3d.js?v=9',
+    '/games-static/ebike-parking-jam/js/models3d.js?v=10',
     '/games-static/ebike-parking-jam/js/streets3d.js?v=9',
-    '/games-static/ebike-parking-jam/js/game3d.js?v=10',
+    '/games-static/ebike-parking-jam/js/game3d.js?v=11',
   ],
 }
 
