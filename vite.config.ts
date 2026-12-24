@@ -67,6 +67,18 @@ export default defineConfig({
             handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'shibei-games-runtime-v1',
+              plugins: [{
+                // 模式、昵称和挑战码只由 iframe 读取。共用静态入口，保留资源版本参数。
+                cacheKeyWillBeUsed: async ({ request }) => {
+                  const url = new URL(request.url)
+                  if (url.pathname.endsWith('/index.html')) {
+                    for (const key of ['mode', 'p1', 'p2', 'seed', 'duelId', 'role', 'challenge']) {
+                      url.searchParams.delete(key)
+                    }
+                  }
+                  return url.href
+                },
+              }],
               expiration: {
                 maxEntries: 80,
                 maxAgeSeconds: 60 * 60 * 24 * 7,
