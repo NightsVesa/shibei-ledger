@@ -23,13 +23,17 @@
   const BASE_BAYS = 5;
   const VISIBLE_QUEUE_MAX = 7;
 
-  // Materials belong to the current scene. The small texture palette is shared across levels.
+  // Materials belong to the current scene. Shared static geometries/materials (userData.shared) are preserved.
   function disposeModel(root) {
     const resources = new Set();
     root.traverse((obj) => {
-      if (obj.isMesh) resources.add(obj.geometry);
+      if (obj.isMesh && obj.geometry && !(obj.geometry.userData && obj.geometry.userData.shared)) {
+        resources.add(obj.geometry);
+      }
       if (obj.material) {
-        for (const mat of [].concat(obj.material)) resources.add(mat);
+        for (const mat of [].concat(obj.material)) {
+          if (mat && !(mat.userData && mat.userData.shared)) resources.add(mat);
+        }
       }
     });
     resources.forEach((resource) => resource.dispose());
@@ -101,6 +105,10 @@
 
     rafId: null,
     lastTs: 0,
+    canvasWidth: 360,
+    canvasHeight: 640,
+    _projVec: null,
+    _readyPosted: false,
 
     currentLevel: 1,
     highestUnlocked: 1,
@@ -180,6 +188,17 @@
       this._updateAudioButtons();
 
       window.addEventListener('resize', () => this.handleResize());
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          if (this.rafId !== null) {
+            cancelAnimationFrame(this.rafId);
+            this.rafId = null;
+          }
+        } else if (this.rafId === null) {
+          this.lastTs = performance.now();
+          this.rafId = requestAnimationFrame((ts) => this.loop(ts));
+        }
+      });
 
       this.startLevel(resumeLevel, false);
       this.lastTs = performance.now();
@@ -187,14 +206,15 @@
     },
 
     _initThree() {
+      const isCompact = window.innerWidth <= 640;
       this.renderer = new THREE.WebGLRenderer({
         canvas: this.canvas,
         antialias: true,
         powerPreference: 'high-performance',
       });
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCompact ? 1.5 : 1.75));
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.renderer.shadowMap.type = isCompact ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
       this.renderer.outputEncoding = THREE.sRGBEncoding;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 0.87;
@@ -205,6 +225,7 @@
       this.camera = new THREE.PerspectiveCamera(32, 0.52, 0.5, 180);
       this.raycaster = new THREE.Raycaster();
       this.pointerNDC = new THREE.Vector2();
+      this._projVec = new THREE.Vector3();
 
       const hemi = new THREE.HemisphereLight(0xf0f9ff, 0xb1bbcb, 0.58);
       hemi.position.set(0, 30, 0);
@@ -213,11 +234,12 @@
       const sun = new THREE.DirectionalLight(0xfff4dc, 1.15);
       sun.position.set(-14, 34, 10);
       sun.castShadow = true;
-      sun.shadow.mapSize.width = 2048;
-      sun.shadow.mapSize.height = 2048;
+      // 1024x1024 阴影贴图相比 2048x2048 减少 75% 显存与首帧编译/光栅化耗时，在竖屏街机视口下清晰度一致。
+      sun.shadow.mapSize.width = 1024;
+      sun.shadow.mapSize.height = 1024;
       sun.shadow.camera.near = 6;
       sun.shadow.camera.far = 75;
-      const d = 18;
+      const d = 17;
       sun.shadow.camera.left = -d;
       sun.shadow.camera.right = d;
       sun.shadow.camera.top = d;
@@ -756,6 +778,11 @@
       const rect = wrap.getBoundingClientRect();
       const W = Math.max(280, Math.floor(rect.width));
       const H = Math.max(360, Math.floor(rect.height));
+      this.canvasWidth = W;
+      this.canvasHeight = H;
+      if (this.state.rushBadgeEl) {
+        this.state.rushBadgeHalfW = 0;
+      }
 
       this.renderer.setSize(W, H, false);
       this.camera.aspect = W / H;
@@ -1608,11 +1635,27 @@
 
     /* ---------------- Main 60fps 3D Loop ---------------- */
     loop(ts) {
+      if (document.hidden) {
+        this.rafId = null;
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (ts - this.lastTs) / 1000));
       this.lastTs = ts;
 
       this.update(dt);
       this.renderer.render(this.scene, this.camera);
+
+      if (!this._readyPosted) {
+        this._readyPosted = true;
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage(
+              { source: 'shibei-minigame', gameId: 'ebike-parking-jam', type: 'ready' },
+              window.location.origin
+            );
+          }
+        } catch (_) {}
+      }
 
       this.rafId = requestAnimationFrame((t) => this.loop(t));
     },
@@ -1872,13 +1915,14 @@
     },
 
     _projectToScreen(x, y, z) {
-      const v = new THREE.Vector3(x, y, z).project(this.camera);
-      const rect = this.canvas.getBoundingClientRect();
+      const v = this._projVec.set(x, y, z).project(this.camera);
+      const w = this.canvasWidth;
+      const h = this.canvasHeight;
       return {
-        x: (v.x * 0.5 + 0.5) * rect.width,
-        y: (-v.y * 0.5 + 0.5) * rect.height,
-        w: rect.width,
-        h: rect.height,
+        x: (v.x * 0.5 + 0.5) * w,
+        y: (-v.y * 0.5 + 0.5) * h,
+        w,
+        h,
       };
     },
 
@@ -1890,7 +1934,10 @@
         const pt = this._projectToScreen(front.x, 2.24, front.z - 0.46);
         // Keep the order badge clear of the street sign on narrow phones.
         const gate = this._projectToScreen(st.geom.entrance.x + 1.9, 2.04, st.geom.dockZ - 3.27);
-        const half = st.rushBadgeEl.offsetWidth / 2;
+        if (!st.rushBadgeHalfW) {
+          st.rushBadgeHalfW = st.rushBadgeEl.offsetWidth / 2;
+        }
+        const half = st.rushBadgeHalfW;
         const x = Math.min(pt.w - half - 6, Math.max(pt.x, gate.x + half + 5));
         st.rushBadgeEl.style.transform = 'translate(-50%, -100%) translate(' + x + 'px,' + (pt.y - 4) + 'px)';
       }
@@ -1991,6 +2038,7 @@
       badge.style.setProperty('--order', front.theme.body);
       badge.textContent = name + ' ' + count + '/3';
       badge.setAttribute('aria-label', '急单，' + name + count + '辆，集齐三辆得双倍分');
+      st.rushBadgeHalfW = 0;
       if (this._hasPendingMatch()) return;
 
       const free = st.unlockedSlots - st.dockList.length;

@@ -117,6 +117,9 @@ function handleWindowMessage(event: MessageEvent): void {
   if (!isMinigameBridgeEvent(event.data)) return
   if (game.value && event.data.gameId !== game.value.id) return
   lastBridgeEvent.value = event.data
+  if (event.data.type === 'ready') {
+    handleIframeLoad()
+  }
 }
 
 watch(
@@ -147,10 +150,10 @@ onBeforeUnmount(() => {
     class="flex h-dvh flex-col overflow-hidden"
     :class="isImmersive ? 'fixed inset-0 z-50 bg-[#9ee095]' : ''"
   >
-    <!-- 顶部轻量操作栏：合并状态栏安全区，避免露出主站底纹；沉浸全屏时自动隐藏 -->
+    <!-- 顶部轻量操作栏：实底纸色，避免在 60fps WebGL 上叠加 backdrop-blur 拖慢合成 -->
     <header
       v-if="!isImmersive"
-      class="shrink-0 border-b border-rule bg-paper/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] backdrop-blur-xs"
+      class="shrink-0 border-b border-rule bg-paper pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
     >
       <div class="flex h-11 items-center justify-between gap-2 px-3">
         <RouterLink
@@ -233,11 +236,11 @@ onBeforeUnmount(() => {
         "
         data-game-stage
       >
-        <!-- 全屏态悬浮退出按钮：贴靠右侧边缘空白区，不遮挡顶部 HUD、棋盘与底部道具键 -->
+        <!-- 全屏态悬浮退出按钮：贴靠右侧边缘空白区，不叠加模糊滤镜以保持 WebGL 帧率稳定 -->
         <button
           v-if="isFullscreen"
           type="button"
-          class="absolute top-[22%] right-0 z-30 flex h-10 items-center gap-1 rounded-l-full bg-ink/55 pr-2 pl-2.5 text-[0.75rem] font-medium text-paper backdrop-blur-xs transition-colors hover:bg-ink/75 active:bg-ink/85"
+          class="absolute top-[22%] right-0 z-30 flex h-10 items-center gap-1 rounded-l-full bg-ink/80 pr-2 pl-2.5 text-[0.75rem] font-medium text-paper transition-colors hover:bg-ink active:bg-ink"
           title="退出全屏"
           aria-label="退出全屏"
           @click="toggleFullscreen"

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 小游戏大厅页：基于配置注册表展示全部小游戏卡片，无需登录即可试玩。 */
 import { ArrowLeft, Gamepad2, Play, Sparkles } from '@lucide/vue'
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import ReceiptFoot from '@/components/receipt/ReceiptFoot.vue'
 import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
@@ -16,6 +16,45 @@ const session = useSessionStore()
 const availableCount = computed(() => getAvailableMinigames().length)
 const backTarget = computed(() => (session.authenticated ? { name: 'overview' } : { name: 'unlock' }))
 const backLabel = computed(() => (session.authenticated ? '返回账簿' : '前往账簿'))
+
+let prefetchedGames = false
+
+/** 进入大厅后空闲预取小游戏核心脚本（如 three.min.js），点「开始游玩」时直接命中浏览器缓存。 */
+function scheduleGamePrefetch(): void {
+  if (prefetchedGames || typeof document === 'undefined') return
+  prefetchedGames = true
+  const urls = [
+    '/games-static/ebike-parking-jam/index.html',
+    '/games-static/ebike-parking-jam/lib/three.min.js',
+    '/games-static/ebike-parking-jam/css/style.css?v=9',
+    '/games-static/ebike-parking-jam/js/audio.js?v=8',
+    '/games-static/ebike-parking-jam/js/levels.js?v=9',
+    '/games-static/ebike-parking-jam/js/models3d.js?v=9',
+    '/games-static/ebike-parking-jam/js/streets3d.js?v=9',
+    '/games-static/ebike-parking-jam/js/game3d.js?v=10',
+  ]
+  const inject = () => {
+    const head = document.head
+    if (!head) return
+    for (const href of urls) {
+      if (head.querySelector(`link[rel="prefetch"][href="${href}"]`)) continue
+      const link = document.createElement('link')
+      link.rel = 'prefetch'
+      link.href = href
+      head.appendChild(link)
+    }
+  }
+  if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+    ;(window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number })
+      .requestIdleCallback(inject, { timeout: 400 })
+  } else {
+    setTimeout(inject, 120)
+  }
+}
+
+onMounted(() => {
+  scheduleGamePrefetch()
+})
 
 function readHighestLevel(game: MinigameConfig): number | null {
   if (!game.progressStorageKey) return null

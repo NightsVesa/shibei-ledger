@@ -8,9 +8,45 @@
 
   const THREE = global.THREE;
 
-  // Shared texture caches so memory stays tiny & crisp
+  // Shared texture & static geometry caches so startup avoids rebuilding identical meshes per scooter
   const arrowTexCache = {};
   const signTexCache = {};
+  const roundedBoxCache = {};
+  let sharedScooterAssets = null;
+
+  function markShared(resource) {
+    resource.userData = resource.userData || {};
+    resource.userData.shared = true;
+    return resource;
+  }
+
+  function getSharedScooterAssets() {
+    if (sharedScooterAssets) return sharedScooterAssets;
+    const wheelGeo = markShared(new THREE.CylinderGeometry(0.34, 0.34, 0.33, 16));
+    wheelGeo.rotateZ(Math.PI / 2);
+    const hubGeo = markShared(new THREE.CylinderGeometry(0.16, 0.16, 0.31, 12));
+    hubGeo.rotateZ(Math.PI / 2);
+    const hitGeo = markShared(new THREE.BoxGeometry(1.18, 1.25, 2.38));
+    const hitMat = markShared(new THREE.MeshBasicMaterial({ visible: false }));
+    const contactGeo = markShared(new THREE.PlaneGeometry(1.68, 2.86));
+    if (!signTexCache.contact) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const ctx = c.getContext('2d');
+      const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gradient.addColorStop(0, '#15203499');
+      gradient.addColorStop(0.62, '#15203452');
+      gradient.addColorStop(1, '#15203400');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 64, 64);
+      signTexCache.contact = new THREE.CanvasTexture(c);
+    }
+    const contactMat = markShared(
+      new THREE.MeshBasicMaterial({ map: signTexCache.contact, transparent: true, depthWrite: false })
+    );
+    sharedScooterAssets = { wheelGeo, hubGeo, hitGeo, hitMat, contactGeo, contactMat };
+    return sharedScooterAssets;
+  }
 
   function createBoxArrowTexture(bgHex, stripeHex) {
     const key = bgHex + '|' + (stripeHex || '');
@@ -249,8 +285,10 @@
      1. CHUBBY Q-CHIBI 3D E-BIKE BUILDER (Facing -Z = UP)
      80%+ saturated main color + bold white arrow on rear box!
      ========================================================= */
-  // Move the inner vertices to the bevel tangencies and round the outside corners.
+  // Move the inner vertices to the bevel tangencies and round the outside corners (cached by dimensions).
   function roundedBox(w, h, d, radius) {
+    const key = w + '|' + h + '|' + d + '|' + radius;
+    if (roundedBoxCache[key]) return roundedBoxCache[key];
     const geo = new THREE.BoxGeometry(w, h, d, 3, 3, 3);
     const pos = geo.attributes.position;
     const n = geo.attributes.normal;
@@ -270,7 +308,8 @@
       pos.setXYZ(i, v.x, v.y, v.z);
       n.setXYZ(i, normal.x, normal.y, normal.z);
     }
-    return geo;
+    roundedBoxCache[key] = markShared(geo);
+    return roundedBoxCache[key];
   }
 
   // Rigid painted parts share one draw call. Keep lenses, decals and moving parts separate.
@@ -335,10 +374,9 @@
     const seatMat = toyMat(seatColor, 0.65, 0.04);
 
     // --- Wheels (Front at -Z, Rear at +Z) ---
-    const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.33, 16);
-    wheelGeo.rotateZ(Math.PI / 2);
-    const hubGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.31, 12);
-    hubGeo.rotateZ(Math.PI / 2);
+    const shared = getSharedScooterAssets();
+    const wheelGeo = shared.wheelGeo;
+    const hubGeo = shared.hubGeo;
 
     const frontWheel = new THREE.Mesh(wheelGeo, tireMat);
     frontWheel.position.set(0, 0.34, -0.82);
@@ -523,62 +561,65 @@
     }
 
     batchPaint(visual);
-    // The cover hides all paint and the model-specific trim until it is revealed.
-    const tarpGroup = new THREE.Group();
-    const tarpArrowTex = createBoxArrowTexture('#94a3b8', null);
-    const tarpShell = new THREE.Mesh(roundedBox(1.17, 1.32, 2.47, 0.41), toyMat(0x758ca7, 0.76));
-    tarpShell.position.set(0, 0.79, 0.02);
-    tarpGroup.add(tarpShell);
-    const belt = new THREE.Mesh(roundedBox(1.2, 0.17, 2.49, 0.08), toyMat(0x425872));
-    belt.position.set(0, 0.43, 0.02);
-    tarpGroup.add(belt);
-    const tarpArrow = new THREE.Mesh(new THREE.PlaneGeometry(0.94, 0.92),
-      new THREE.MeshBasicMaterial({ map: tarpArrowTex, transparent: true, depthWrite: false }));
-    tarpArrow.rotation.x = -Math.PI / 2;
-    tarpArrow.position.set(0, 1.46, -0.49);
-    tarpGroup.add(tarpArrow);
-
-    // Floating golden '?' disc hovering above tarp
-    const qSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: createQuestionBadgeTexture(), toneMapped: false }));
-    qSprite.scale.set(0.85, 0.85, 1);
-    qSprite.position.set(0, 1.78, 0.53);
-    tarpGroup.add(qSprite);
-    tarpGroup.visible = !!hasTarp;
-    visual.add(tarpGroup);
-
-    // Hide colorful body underneath while tarp is active so player truly sees mystery tarp!
+    // 仅在真正带雨罩或锁链的车辆上构建对应 3D 分组，普通车辆免去多余几何与精灵分配。
+    let tarpGroup = { visible: false };
+    let qSprite = null;
+    let tarpArrow = null;
     if (hasTarp) {
+      tarpGroup = new THREE.Group();
+      const tarpArrowTex = createBoxArrowTexture('#94a3b8', null);
+      const tarpShell = new THREE.Mesh(roundedBox(1.17, 1.32, 2.47, 0.41), toyMat(0x758ca7, 0.76));
+      tarpShell.position.set(0, 0.79, 0.02);
+      tarpGroup.add(tarpShell);
+      const belt = new THREE.Mesh(roundedBox(1.2, 0.17, 2.49, 0.08), toyMat(0x425872));
+      belt.position.set(0, 0.43, 0.02);
+      tarpGroup.add(belt);
+      tarpArrow = new THREE.Mesh(new THREE.PlaneGeometry(0.94, 0.92),
+        new THREE.MeshBasicMaterial({ map: tarpArrowTex, transparent: true, depthWrite: false }));
+      tarpArrow.rotation.x = -Math.PI / 2;
+      tarpArrow.position.set(0, 1.46, -0.49);
+      tarpGroup.add(tarpArrow);
+
+      // Floating golden '?' disc hovering above tarp
+      qSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: createQuestionBadgeTexture(), toneMapped: false }));
+      qSprite.scale.set(0.85, 0.85, 1);
+      qSprite.position.set(0, 1.78, 0.53);
+      tarpGroup.add(qSprite);
+      visual.add(tarpGroup);
+
+      // Hide colorful body underneath while tarp is active so player truly sees mystery tarp!
       visual.children.forEach((ch) => {
         if (ch !== tarpGroup) ch.visible = false;
       });
     }
 
-    // --- Iron-Chain Lock Group (visible over colorful scooter so player can plan ahead!) ---
-    const lockGroup = new THREE.Group();
-    const chainMat = toyMat(0x334155, 0.35, 0.65);
-    const bar1 = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.14, 0.14), chainMat);
-    bar1.rotation.y = 0.72;
-    bar1.position.set(0, 1.54, 0.12);
-    const bar2 = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.14, 0.14), chainMat);
-    bar2.rotation.y = -0.72;
-    bar2.position.set(0, 1.54, 0.12);
-    const padBody = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.38, 0.22), toyMat(0xef4444, 0.28, 0.25));
-    padBody.position.set(0, 1.72, 0.12);
-    const padShackle = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.048, 8, 16, Math.PI), toyMat(0xe2e8f0, 0.2, 0.75));
-    padShackle.position.set(0, 1.92, 0.12);
-    const lockSprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: createLockBadgeTexture(lockCount || 1), toneMapped: false })
-    );
-    lockSprite.scale.set(0.82, 0.82, 1);
-    lockSprite.position.set(0, 2.34, -0.18);
-    lockGroup.add(bar1, bar2, padBody, padShackle, lockSprite);
-    lockGroup.visible = (lockCount || 0) > 0;
-    visual.add(lockGroup);
+    // --- Iron-Chain Lock Group (only built when lockCount > 0) ---
+    let lockGroup = null;
+    let lockSprite = null;
+    if ((lockCount || 0) > 0) {
+      lockGroup = new THREE.Group();
+      const chainMat = toyMat(0x334155, 0.35, 0.65);
+      const bar1 = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.14, 0.14), chainMat);
+      bar1.rotation.y = 0.72;
+      bar1.position.set(0, 1.54, 0.12);
+      const bar2 = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.14, 0.14), chainMat);
+      bar2.rotation.y = -0.72;
+      bar2.position.set(0, 1.54, 0.12);
+      const padBody = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.38, 0.22), toyMat(0xef4444, 0.28, 0.25));
+      padBody.position.set(0, 1.72, 0.12);
+      const padShackle = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.048, 8, 16, Math.PI), toyMat(0xe2e8f0, 0.2, 0.75));
+      padShackle.position.set(0, 1.92, 0.12);
+      lockSprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: createLockBadgeTexture(lockCount || 1), toneMapped: false })
+      );
+      lockSprite.scale.set(0.82, 0.82, 1);
+      lockSprite.position.set(0, 2.34, -0.18);
+      lockGroup.add(bar1, bar2, padBody, padShackle, lockSprite);
+      visual.add(lockGroup);
+    }
 
-    // Tight accurate hitbox matching the physical scooter hull (eliminates elevated click offset!)
-    const hitGeo = new THREE.BoxGeometry(1.18, 1.25, 2.38);
-    const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-    const hitbox = new THREE.Mesh(hitGeo, hitMat);
+    // Tight accurate hitbox matching the physical scooter hull (shared geometry/material)
+    const hitbox = new THREE.Mesh(shared.hitGeo, shared.hitMat);
     hitbox.position.set(0, 0.64, 0.0);
     root.add(hitbox);
 
@@ -589,25 +630,12 @@
 
     enableShadow(visual);
     // A soft contact shadow keeps the tyres visually connected to the ground.
-    if (!signTexCache.contact) {
-      const c = document.createElement('canvas');
-      c.width = c.height = 64;
-      const ctx = c.getContext('2d');
-      const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-      gradient.addColorStop(0, '#15203499');
-      gradient.addColorStop(0.62, '#15203452');
-      gradient.addColorStop(1, '#15203400');
-      ctx.fillStyle = gradient;
-      ctx.fillRect(0, 0, 64, 64);
-      signTexCache.contact = new THREE.CanvasTexture(c);
-    }
-    const contact = new THREE.Mesh(new THREE.PlaneGeometry(1.68, 2.86),
-      new THREE.MeshBasicMaterial({ map: signTexCache.contact, transparent: true, depthWrite: false }));
+    const contact = new THREE.Mesh(shared.contactGeo, shared.contactMat);
     contact.rotation.x = -Math.PI / 2;
     contact.position.y = 0.032;
     root.add(contact);
     arrow.castShadow = false;
-    tarpArrow.castShadow = false;
+    if (tarpArrow) tarpArrow.castShadow = false;
 
     return {
       root,
@@ -620,8 +648,9 @@
       riderAnchor,
       arrow,
       updateLockCount(cnt) {
+        if (!lockGroup) return;
         lockGroup.visible = cnt > 0;
-        if (cnt > 0) {
+        if (cnt > 0 && lockSprite) {
           lockSprite.material.map = createLockBadgeTexture(cnt);
           lockSprite.material.needsUpdate = true;
         }
