@@ -77,14 +77,18 @@ async function handleDecline(): Promise<void> {
   }
 }
 
-// 登录后自动开启轻量轮询，退出时清理
+// 登录后自动开启轻量轮询，退出时清理；若直接访问公开路由且会话尚未检查，则静默刷新一次会话状态。
 watch(
-  () => [session.authenticated, ledger.deviceMemberId] as const,
-  ([authed]) => {
+  () => [session.status, session.authenticated, ledger.deviceMemberId] as const,
+  ([status, authed]) => {
+    if (status === 'unknown') {
+      void session.refresh()
+      return
+    }
     if (authed) {
       duels.startPolling()
       void duels.refresh(true)
-    } else {
+    } else if (status === 'anonymous') {
       duels.reset()
     }
   },

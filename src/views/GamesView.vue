@@ -232,7 +232,9 @@ watch(
 )
 
 onMounted(() => {
-  if (session.authenticated) {
+  if (session.status === 'unknown') {
+    void session.refresh()
+  } else if (session.authenticated) {
     void ledger.ensure().then(() => duels.refresh(true))
   }
 })
@@ -284,7 +286,7 @@ onMounted(() => {
               type="button"
               role="tab"
               :aria-selected="activeFilter === 'all'"
-              class="min-h-8 border px-2 font-mono text-[0.75rem] transition-colors"
+              class="min-h-8 whitespace-nowrap border px-1.5 font-mono text-[0.6875rem] transition-colors sm:text-[0.75rem]"
               :class="
                 activeFilter === 'all'
                   ? 'border-ink bg-ink text-paper'
@@ -298,7 +300,7 @@ onMounted(() => {
               type="button"
               role="tab"
               :aria-selected="activeFilter === 'duel'"
-              class="inline-flex min-h-8 items-center justify-center gap-1 border px-2 font-mono text-[0.75rem] transition-colors"
+              class="inline-flex min-h-8 items-center justify-center gap-1 whitespace-nowrap border px-1.5 font-mono text-[0.6875rem] transition-colors sm:text-[0.75rem]"
               :class="
                 activeFilter === 'duel'
                   ? 'border-ink bg-ink text-paper'
@@ -306,14 +308,14 @@ onMounted(() => {
               "
               @click="activeFilter = 'duel'"
             >
-              <Swords :size="12" aria-hidden="true" />
+              <Swords :size="11" class="shrink-0" aria-hidden="true" />
               双人对战 ({{ multiplayerCount }})
             </button>
             <button
               type="button"
               role="tab"
               :aria-selected="activeFilter === 'solo'"
-              class="min-h-8 border px-2 font-mono text-[0.75rem] transition-colors"
+              class="min-h-8 whitespace-nowrap border px-1.5 font-mono text-[0.6875rem] transition-colors sm:text-[0.75rem]"
               :class="
                 activeFilter === 'solo'
                   ? 'border-ink bg-ink text-paper'
