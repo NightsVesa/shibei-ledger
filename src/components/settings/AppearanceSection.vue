@@ -22,6 +22,7 @@ const ledger = useLedgerStore()
 const appearance = useAppearanceStore()
 
 const expanded = ref(false)
+const hasExpanded = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 const sessionNewIds = ref<Set<string>>(new Set())
 
@@ -49,8 +50,9 @@ const summaryText = computed(() => {
   return parts.join(' · ')
 })
 
+/** 主题与字体采用乐观生效 + 最新优先策略，点击期间不整批禁用按钮以免触发全量缩略图闪烁重绘。 */
 const controlsDisabled = computed(
-  () => !online.value || !appearance.activeMember || appearance.saving || appearance.uploadingBackground,
+  () => !online.value || !appearance.activeMember || appearance.uploadingBackground,
 )
 
 function isNewTheme(id: string): boolean {
@@ -61,6 +63,7 @@ function toggleExpanded(): void {
   const next = !expanded.value
   expanded.value = next
   if (next) {
+    hasExpanded.value = true
     if (appearance.unseenThemeIds.length > 0) {
       sessionNewIds.value = new Set([...sessionNewIds.value, ...appearance.unseenThemeIds])
       appearance.markCatalogSeen()
@@ -155,7 +158,7 @@ async function clearBackground(): Promise<void> {
     </button>
 
     <DisclosurePanel id="appearance-settings-panel" :open="expanded">
-      <div class="space-y-4 pt-2">
+      <div v-if="hasExpanded" class="space-y-4 pt-2">
         <ReceiptRule variant="solid" />
 
         <div v-if="ledger.activeMembers.length > 1" class="flex flex-wrap items-center justify-between gap-2">

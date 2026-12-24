@@ -216,8 +216,29 @@ export const useAppearanceStore = defineStore('appearance', () => {
 
   const memoryBackgrounds = new Map<string, CachedBackground>()
   let bgSyncToken = 0
+  let themeSaveSeq = 0
+  let fontSaveSeq = 0
+  let lastSyncedMemberKey = ''
   let catalogSyncPromise: Promise<void> | null = null
   let catalogBootstrapped = false
+
+  function memberSignature(m: { id: string; theme?: unknown; font?: unknown; hasBackgroundImage?: boolean; backgroundImageVersion?: string | null }): string {
+    return `${m.id}|${normalizeTheme(m.theme)}|${normalizeFont(m.font)}|${m.hasBackgroundImage ? '1' : '0'}|${m.backgroundImageVersion ?? ''}`
+  }
+
+  /** 原地更新内存成员列表，避免切主题/字体时触发全量 accounts+categories+members 重拉与二次样式重绘。 */
+  function patchLedgerMember(
+    memberId: string,
+    patch: Partial<{ theme: ThemeId; font: FontPreset; hasBackgroundImage: boolean; backgroundImageVersion: string | null }>,
+  ): void {
+    const idx = ledger.members.findIndex((m) => m.id === memberId)
+    if (idx < 0) return
+    const updated = { ...ledger.members[idx]!, ...patch }
+    lastSyncedMemberKey = memberSignature(updated)
+    const next = ledger.members.slice()
+    next[idx] = updated
+    ledger.members = next
+  }
 
   function persistCacheFor(memberId: string | null, nextTheme: ThemeId, nextFont: FontPreset): void {
     const resolved = resolveThemeDefinition(nextTheme, catalog.value, cachedSnapshot.value)
@@ -298,6 +319,10 @@ export const useAppearanceStore = defineStore('appearance', () => {
   async function syncFromActiveMember(): Promise<void> {
     const member = activeMember.value
     if (!member) return
+
+    const sig = memberSignature(member)
+    if (sig === lastSyncedMemberKey && catalogBootstrapped) return
+    lastSyncedMemberKey = sig
 
     const nextTheme = normalizeTheme(member.theme)
     const nextFont = normalizeFont(member.font)
@@ -388,20 +413,24 @@ export const useAppearanceStore = defineStore('appearance', () => {
       return
     }
 
+    const seq = ++themeSaveSeq
     theme.value = nextTheme
+    patchLedgerMember(member.id, { theme: nextTheme })
     persistCacheFor(member.id, nextTheme, font.value)
     applyNow()
     saving.value = true
     try {
       await queries.updateMember(member.id, { theme: nextTheme })
-      await ledger.refresh()
     } catch (error) {
-      theme.value = previous
-      persistCacheFor(member.id, previous, font.value)
-      applyNow()
+      if (seq === themeSaveSeq && activeMember.value?.id === member.id) {
+        theme.value = previous
+        patchLedgerMember(member.id, { theme: previous })
+        persistCacheFor(member.id, previous, font.value)
+        applyNow()
+      }
       throw error
     } finally {
-      saving.value = false
+      if (seq === themeSaveSeq) saving.value = false
     }
   }
 
@@ -411,20 +440,24 @@ export const useAppearanceStore = defineStore('appearance', () => {
     const previous = font.value
     if (previous === nextFont) return
 
+    const seq = ++fontSaveSeq
     font.value = nextFont
+    patchLedgerMember(member.id, { font: nextFont })
     persistCacheFor(member.id, theme.value, nextFont)
     applyNow()
     saving.value = true
     try {
       await queries.updateMember(member.id, { font: nextFont })
-      await ledger.refresh()
     } catch (error) {
-      font.value = previous
-      persistCacheFor(member.id, theme.value, previous)
-      applyNow()
+      if (seq === fontSaveSeq && activeMember.value?.id === member.id) {
+        font.value = previous
+        patchLedgerMember(member.id, { font: previous })
+        persistCacheFor(member.id, theme.value, previous)
+        applyNow()
+      }
       throw error
     } finally {
-      saving.value = false
+      if (seq === fontSaveSeq) saving.value = false
     }
   }
 
@@ -442,9 +475,9 @@ export const useAppearanceStore = defineStore('appearance', () => {
       if (token === bgSyncToken) {
         const entry = { dataUrl, version }
         memoryBackgrounds.set(member.id, entry)
+        patchLedgerMember(member.id, { hasBackgroundImage: true, backgroundImageVersion: version ?? null })
         void writeCachedBackground(member.id, entry)
       }
-      await ledger.refresh()
     } catch (error) {
       if (token === bgSyncToken) {
         backgroundImage.value = previous
@@ -469,9 +502,9 @@ export const useAppearanceStore = defineStore('appearance', () => {
       await queries.deleteMemberBackground(member.id)
       if (token === bgSyncToken) {
         memoryBackgrounds.delete(member.id)
+        patchLedgerMember(member.id, { hasBackgroundImage: false, backgroundImageVersion: null })
         void removeCachedBackground(member.id)
       }
-      await ledger.refresh()
     } catch (error) {
       if (token === bgSyncToken) {
         backgroundImage.value = previous
@@ -520,6 +553,9 @@ export const useAppearanceStore = defineStore('appearance', () => {
 
   function reset(): void {
     bgSyncToken += 1
+    themeSaveSeq += 1
+    fontSaveSeq += 1
+    lastSyncedMemberKey = ''
     catalogBootstrapped = false
     memoryBackgrounds.clear()
     previewThemeId.value = null

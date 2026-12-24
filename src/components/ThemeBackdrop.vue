@@ -35,6 +35,7 @@ interface Particle {
 
 let rafId: number | null = null
 let resizeRafId: number | null = null
+let syncRafId: number | null = null
 let particles: Particle[] = []
 let width = 0
 let height = 0
@@ -59,6 +60,10 @@ function stop(): void {
     cancelAnimationFrame(rafId)
     rafId = null
   }
+  if (syncRafId !== null) {
+    cancelAnimationFrame(syncRafId)
+    syncRafId = null
+  }
 }
 
 function ensureGlowLayer(cfg: ParticleEffectConfig): HTMLCanvasElement | null {
@@ -70,20 +75,24 @@ function ensureGlowLayer(cfg: ParticleEffectConfig): HTMLCanvasElement | null {
   const key = `${width}x${height}:${cfg.glow.xRatio}:${cfg.glow.yRatio}:${cfg.glow.radius}:${cfg.glow.colors[0]}:${cfg.glow.colors[1]}`
   if (glowCanvas && glowKey === key) return glowCanvas
 
+  // 柔和径向光晕按 0.5x 分辨率离屏光栅化再双线性放大，切主题时将像素填充与纹理上传量降低 75%。
+  const scale = 0.5
+  const gw = Math.max(1, Math.floor(width * scale))
+  const gh = Math.max(1, Math.floor(height * scale))
   const offscreen = glowCanvas ?? document.createElement('canvas')
-  offscreen.width = Math.max(1, Math.floor(width))
-  offscreen.height = Math.max(1, Math.floor(height))
+  offscreen.width = gw
+  offscreen.height = gh
   const gctx = offscreen.getContext('2d')
   if (!gctx) return null
-  gctx.clearRect(0, 0, offscreen.width, offscreen.height)
-  const gx = width * cfg.glow.xRatio
-  const gy = height * cfg.glow.yRatio
-  const glow = gctx.createRadialGradient(gx, gy, 6, gx, gy, cfg.glow.radius)
+  gctx.clearRect(0, 0, gw, gh)
+  const gx = gw * cfg.glow.xRatio
+  const gy = gh * cfg.glow.yRatio
+  const glow = gctx.createRadialGradient(gx, gy, Math.max(2, 6 * scale), gx, gy, cfg.glow.radius * scale)
   glow.addColorStop(0, cfg.glow.colors[0])
   glow.addColorStop(0.38, cfg.glow.colors[1])
   glow.addColorStop(1, 'rgba(255, 255, 255, 0)')
   gctx.fillStyle = glow
-  gctx.fillRect(0, 0, offscreen.width, offscreen.height)
+  gctx.fillRect(0, 0, gw, gh)
 
   glowCanvas = offscreen
   glowKey = key
@@ -270,16 +279,30 @@ function handleMotionChange(event: MediaQueryListEvent): void {
   sync(false)
 }
 
+/** 延后到下一帧启动画布与光晕重绘，避免与主题 CSS 变量切换同帧触发强制同步布局卡顿。 */
+function scheduleSync(reseed = false): void {
+  stop()
+  if (!activeEffect.value) return
+  if (typeof requestAnimationFrame !== 'function') {
+    sync(reseed)
+    return
+  }
+  syncRafId = requestAnimationFrame(() => {
+    syncRafId = null
+    sync(reseed)
+  })
+}
+
 onMounted(() => {
   mediaQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null
   reducedMotion = Boolean(mediaQuery?.matches)
   mediaQuery?.addEventListener?.('change', handleMotionChange)
   window.addEventListener('resize', handleResize, { passive: true })
   document.addEventListener('visibilitychange', handleVisibility)
-  sync(true)
+  scheduleSync(true)
 })
 
-watch([activeEffect, canvasRef], () => sync(true), { flush: 'post' })
+watch([activeEffect, canvasRef], () => scheduleSync(true), { flush: 'post' })
 
 onScopeDispose(() => {
   stop()

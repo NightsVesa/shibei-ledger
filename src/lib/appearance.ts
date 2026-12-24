@@ -136,8 +136,12 @@ export function getFontOption(id: FontPreset): FontOption {
   return FONT_OPTIONS.find((item) => item.id === id) ?? FONT_OPTIONS[0]!
 }
 
-/** 生成设置页主题缩略卡片的预览背景样式（支持纯色、渐变与官方背景图）。 */
+const swatchStyleCache = new WeakMap<ThemeDefinition, Record<string, string>>()
+
+/** 生成设置页主题缩略卡片的预览背景样式（支持纯色、渐变与官方背景图），按对象引用记忆化避免重复分配。 */
 export function getThemeSwatchStyle(definition: ThemeDefinition): Record<string, string> {
+  const cached = swatchStyleCache.get(definition)
+  if (cached) return cached
   const style: Record<string, string> = {
     backgroundColor: definition.palette.counter,
   }
@@ -152,11 +156,13 @@ export function getThemeSwatchStyle(definition: ThemeDefinition): Record<string,
     style.backgroundSize = mode === 'tile' ? 'auto, 28px 28px' : 'cover'
     style.backgroundPosition = 'center'
     style.backgroundRepeat = mode === 'tile' ? 'no-repeat, repeat' : 'no-repeat'
+    swatchStyleCache.set(definition, style)
     return style
   }
   if (definition.palette.gradient && isSafeThemeGradient(definition.palette.gradient)) {
     style.backgroundImage = definition.palette.gradient
   }
+  swatchStyleCache.set(definition, style)
   return style
 }
 
@@ -175,13 +181,29 @@ export interface AppearanceCacheEntry {
   snapshot?: ThemeDefinition | null
 }
 
+function setAttr(el: HTMLElement, name: string, value: string | null): void {
+  if (value === null) {
+    if (el.hasAttribute(name)) el.removeAttribute(name)
+  } else if (el.getAttribute(name) !== value) {
+    el.setAttribute(name, value)
+  }
+}
+
+function setProp(el: HTMLElement, name: string, value: string | null): void {
+  if (value === null) {
+    if (el.style.getPropertyValue(name) !== '') el.style.removeProperty(name)
+  } else if (el.style.getPropertyValue(name) !== value) {
+    el.style.setProperty(name, value)
+  }
+}
+
 function clearThemeMediaProperties(root: HTMLElement): void {
-  root.removeAttribute('data-has-theme-bg')
-  root.removeAttribute('data-theme-bg-mode')
-  root.removeAttribute('data-hide-pattern')
-  root.style.removeProperty('--theme-bg-image')
-  root.style.removeProperty('--theme-bg-size')
-  root.style.removeProperty('--theme-bg-scrim')
+  setAttr(root, 'data-has-theme-bg', null)
+  setAttr(root, 'data-theme-bg-mode', null)
+  setAttr(root, 'data-hide-pattern', null)
+  setProp(root, '--theme-bg-image', null)
+  setProp(root, '--theme-bg-size', null)
+  setProp(root, '--theme-bg-scrim', null)
 }
 
 export function applyAppearanceToDocument(
@@ -210,11 +232,8 @@ export function applyAppearanceToDocument(
       ? resolved.palette.gradient
       : null
 
-  if (resolved.id === DEFAULT_THEME) root.removeAttribute('data-theme')
-  else root.setAttribute('data-theme', resolved.id)
-
-  if (font === DEFAULT_FONT) root.removeAttribute('data-font')
-  else root.setAttribute('data-font', font)
+  setAttr(root, 'data-theme', resolved.id === DEFAULT_THEME ? null : resolved.id)
+  setAttr(root, 'data-font', font === DEFAULT_FONT ? null : font)
 
   const isPlainDefault =
     resolved.id === DEFAULT_THEME &&
@@ -223,67 +242,61 @@ export function applyAppearanceToDocument(
     resolved.palette.patternOpacity == null
 
   if (isPlainDefault) {
-    root.style.removeProperty('--counter')
-    root.style.removeProperty('--counter-ink')
-    root.style.removeProperty('--counter-ink-soft')
+    setProp(root, '--counter', null)
+    setProp(root, '--counter-ink', null)
+    setProp(root, '--counter-ink-soft', null)
   } else {
-    root.style.setProperty('--counter', resolved.palette.counter)
-    root.style.setProperty('--counter-ink', resolved.palette.counterInk)
-    root.style.setProperty('--counter-ink-soft', resolved.palette.counterInkSoft)
+    setProp(root, '--counter', resolved.palette.counter)
+    setProp(root, '--counter-ink', resolved.palette.counterInk)
+    setProp(root, '--counter-ink-soft', resolved.palette.counterInkSoft)
   }
 
   if (safeGradient) {
-    root.setAttribute('data-has-gradient', 'true')
-    root.style.setProperty('--counter-gradient', safeGradient)
+    setAttr(root, 'data-has-gradient', 'true')
+    setProp(root, '--counter-gradient', safeGradient)
   } else {
-    root.removeAttribute('data-has-gradient')
-    root.style.removeProperty('--counter-gradient')
+    setAttr(root, 'data-has-gradient', null)
+    setProp(root, '--counter-gradient', null)
   }
 
   if (typeof resolved.palette.patternOpacity === 'number') {
-    root.setAttribute('data-pattern-opacity', 'true')
-    root.style.setProperty('--counter-pattern-opacity', String(resolved.palette.patternOpacity))
+    setAttr(root, 'data-pattern-opacity', 'true')
+    setProp(root, '--counter-pattern-opacity', String(resolved.palette.patternOpacity))
   } else {
-    root.removeAttribute('data-pattern-opacity')
-    root.style.removeProperty('--counter-pattern-opacity')
+    setAttr(root, 'data-pattern-opacity', null)
+    setProp(root, '--counter-pattern-opacity', null)
   }
 
   const darkBackdrop = resolved.palette.darkBackdrop || userBg !== null
-  if (darkBackdrop) root.setAttribute('data-backdrop-dark', 'true')
-  else root.removeAttribute('data-backdrop-dark')
+  setAttr(root, 'data-backdrop-dark', darkBackdrop ? 'true' : null)
 
   // 图层优先级：用户自定义背景图 > 远程主题背景图 > 渐变/纯色
   if (userBg) {
     clearThemeMediaProperties(root)
-    root.setAttribute('data-has-bg-image', 'true')
-    root.style.setProperty('--user-bg-image', `url("${userBg}")`)
+    setAttr(root, 'data-has-bg-image', 'true')
+    setProp(root, '--user-bg-image', `url("${userBg}")`)
   } else if (themeBg) {
-    root.removeAttribute('data-has-bg-image')
-    root.style.removeProperty('--user-bg-image')
+    setAttr(root, 'data-has-bg-image', null)
+    setProp(root, '--user-bg-image', null)
     const mode = themeBg.mode ?? 'cover'
     const scrim = themeBg.scrimOpacity ?? (mode === 'cover' ? 0.22 : 0)
     const hidePattern = themeBg.hidePattern ?? mode === 'cover'
-    root.setAttribute('data-has-theme-bg', 'true')
-    root.setAttribute('data-theme-bg-mode', mode)
-    root.style.setProperty('--theme-bg-image', `url("${themeBg.url}")`)
-    root.style.setProperty('--theme-bg-scrim', String(scrim))
-    if (mode === 'tile') {
-      const tileSize = themeBg.tileSize ?? 96
-      root.style.setProperty('--theme-bg-size', `${tileSize}px ${tileSize}px`)
-    } else {
-      root.style.removeProperty('--theme-bg-size')
-    }
-    if (hidePattern) root.setAttribute('data-hide-pattern', 'true')
-    else root.removeAttribute('data-hide-pattern')
+    setAttr(root, 'data-has-theme-bg', 'true')
+    setAttr(root, 'data-theme-bg-mode', mode)
+    setProp(root, '--theme-bg-image', `url("${themeBg.url}")`)
+    setProp(root, '--theme-bg-scrim', String(scrim))
+    setProp(root, '--theme-bg-size', mode === 'tile' ? `${themeBg.tileSize ?? 96}px ${themeBg.tileSize ?? 96}px` : null)
+    setAttr(root, 'data-hide-pattern', hidePattern ? 'true' : null)
   } else {
     clearThemeMediaProperties(root)
-    root.removeAttribute('data-has-bg-image')
-    root.style.removeProperty('--user-bg-image')
+    setAttr(root, 'data-has-bg-image', null)
+    setProp(root, '--user-bg-image', null)
   }
 
   const themeColorMeta = doc.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
-  if (themeColorMeta) {
-    themeColorMeta.setAttribute('content', resolved.palette.counter.toUpperCase())
+  const nextMetaColor = resolved.palette.counter.toUpperCase()
+  if (themeColorMeta && themeColorMeta.getAttribute('content') !== nextMetaColor) {
+    themeColorMeta.setAttribute('content', nextMetaColor)
   }
 }
 
