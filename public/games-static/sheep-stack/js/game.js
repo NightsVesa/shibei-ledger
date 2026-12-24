@@ -1,0 +1,897 @@
+/* =========================================================
+   羊羊叠叠乐 (Sheep Stack)
+   抖音经典多层堆叠三消：支持单人闯关 / 双人同屏镜像竞速 / 好友同局挑战码
+   零外部依赖，严格符合同源静态 CSP。
+   ========================================================= */
+(function (global) {
+  'use strict';
+
+  const GAME_ID = 'sheep-stack';
+  const HIGHEST_LVL_KEY = 'sheep_stack_highest_lvl';
+
+  const SYMBOLS = [
+    { id: 'cabbage', icon: '🥬', bg: '#dcfce7' },
+    { id: 'carrot', icon: '🥕', bg: '#ffedd5' },
+    { id: 'yarn', icon: '🧶', bg: '#fce7f3' },
+    { id: 'bell', icon: '🔔', bg: '#fef9c3' },
+    { id: 'corn', icon: '🌽', bg: '#fef08a' },
+    { id: 'milk', icon: '🥛', bg: '#e0f2fe' },
+    { id: 'berry', icon: '🍓', bg: '#ffe4e6' },
+    { id: 'fire', icon: '🔥', bg: '#fee2e2' },
+    { id: 'shroom', icon: '🍄', bg: '#f3e8ff' },
+    { id: 'clover', icon: '🍀', bg: '#d1fae5' },
+    { id: 'sheep', icon: '🐑', bg: '#f1f5f9' },
+    { id: 'wood', icon: '🪵', bg: '#fef3c7' },
+  ];
+
+  const kit = global.ArcadeKit;
+  const params = kit.parseParams();
+  const audio = kit.createAudio('sheep_stack');
+
+  const dom = {
+    soloHud: document.getElementById('solo-hud'),
+    hudLevelText: document.getElementById('hud-level-text'),
+    hudRemain: document.getElementById('hud-remain'),
+    btnModeDuel: document.getElementById('btn-mode-duel'),
+    btnSfx: document.getElementById('btn-sfx'),
+    btnRestart: document.getElementById('btn-restart'),
+    seedBanner: document.getElementById('seed-banner'),
+    seedRivalText: document.getElementById('seed-rival-text'),
+    seedClock: document.getElementById('seed-clock'),
+    seedProgress: document.getElementById('seed-progress'),
+    soloStage: document.getElementById('solo-stage'),
+    soloBoard: document.getElementById('solo-board'),
+    soloToast: document.getElementById('solo-toast'),
+    soloTempRow: document.getElementById('solo-temp-row'),
+    soloDockWrap: document.getElementById('solo-dock-wrap'),
+    soloDock: document.getElementById('solo-dock'),
+    soloBoosters: document.getElementById('solo-boosters'),
+    btnMoveout: document.getElementById('btn-moveout'),
+    btnUndo: document.getElementById('btn-undo'),
+    btnShuffle: document.getElementById('btn-shuffle'),
+    btnSeedPk: document.getElementById('btn-seed-pk'),
+    cntMoveout: document.getElementById('cnt-moveout'),
+    cntUndo: document.getElementById('cnt-undo'),
+    cntShuffle: document.getElementById('cnt-shuffle'),
+
+    duelStage: document.getElementById('duel-stage'),
+    p1Panel: document.getElementById('p1-panel'),
+    p2Panel: document.getElementById('p2-panel'),
+    p1Board: document.getElementById('p1-board'),
+    p2Board: document.getElementById('p2-board'),
+    p1Dock: document.getElementById('p1-dock'),
+    p2Dock: document.getElementById('p2-dock'),
+    p1Toast: document.getElementById('p1-toast'),
+    p2Toast: document.getElementById('p2-toast'),
+    p1NameLabel: document.getElementById('p1-name-label'),
+    p2NameLabel: document.getElementById('p2-name-label'),
+    p1Remain: document.getElementById('p1-remain'),
+    p2Remain: document.getElementById('p2-remain'),
+    btnP1Shuffle: document.getElementById('btn-p1-shuffle'),
+    btnP2Shuffle: document.getElementById('btn-p2-shuffle'),
+    p1ShufCnt: document.getElementById('p1-shuf-cnt'),
+    p2ShufCnt: document.getElementById('p2-shuf-cnt'),
+    divP1Name: document.getElementById('div-p1-name'),
+    divP2Name: document.getElementById('div-p2-name'),
+    divP1Cleared: document.getElementById('div-p1-cleared'),
+    divP2Cleared: document.getElementById('div-p2-cleared'),
+    duelClock: document.getElementById('duel-clock'),
+    btnFlip: document.getElementById('btn-flip'),
+    btnDuelSfx: document.getElementById('btn-duel-sfx'),
+    btnDuelRestart: document.getElementById('btn-duel-restart'),
+    btnBackSolo: document.getElementById('btn-back-solo'),
+
+    modal: document.getElementById('result-modal'),
+    modalBadge: document.getElementById('modal-badge'),
+    modalTitle: document.getElementById('modal-title'),
+    modalDesc: document.getElementById('modal-desc'),
+    modalStats: document.getElementById('modal-stats'),
+    btnModalShare: document.getElementById('btn-modal-share'),
+    btnModalRevive: document.getElementById('btn-modal-revive'),
+    btnModalPrimary: document.getElementById('btn-modal-primary'),
+    btnModalSecondary: document.getElementById('btn-modal-secondary'),
+  };
+
+  let currentMode = params.mode;
+  let currentSeed = params.seed;
+  let activeChallenge = params.challenge;
+  let highestLevel = Math.max(1, kit.readBestNumber(HIGHEST_LVL_KEY) || 1);
+  let soloLevel = highestLevel;
+  let faceFlip = true;
+  let roundOver = false;
+  let elapsedSec = 0;
+  let timerId = null;
+  let lastShareCode = '';
+
+  let soloBoardState = null;
+  let p1State = null;
+  let p2State = null;
+
+  function showToast(el, text) {
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove('hidden');
+    clearTimeout(el._timer);
+    el._timer = setTimeout(() => el.classList.add('hidden'), 1300);
+  }
+
+  function shuffleArray(arr, rng) {
+    for (let i = arr.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = arr[i];
+      arr[i] = arr[j];
+      arr[j] = tmp;
+    }
+    return arr;
+  }
+
+  /**
+   * 生成保证 3 的倍数、层叠错位的牌堆坐标与花色。
+   * 坐标单位为半张牌宽（单张牌占 2×2 网格），相邻层错开 1 格形成逼真叠压！
+   */
+  function generateLayout(config, rng) {
+    const { triples, symbolCount, cols, rows, layers } = config;
+    const total = triples * 3;
+    const slots = [];
+
+    for (let z = 0; z < layers; z += 1) {
+      const offset = z % 2 === 1 ? 1 : 0;
+      const maxX = cols * 2 - 2 - offset;
+      const maxY = rows * 2 - 2 - offset;
+      const layerCoords = [];
+      for (let gx = offset; gx <= maxX; gx += 2) {
+        for (let gy = offset; gy <= maxY; gy += 2) {
+          // 轻微向中心聚集，高层更紧凑形成金字塔感
+          const cx = (cols - 1);
+          const cy = (rows - 1);
+          const dist = Math.hypot((gx - cx) / Math.max(1, cols), (gy - cy) / Math.max(1, rows));
+          if (z >= 2 && dist > 1.05 - z * 0.1) continue;
+          layerCoords.push({ gx, gy, z });
+        }
+      }
+      shuffleArray(layerCoords, rng);
+      slots.push(...layerCoords);
+    }
+
+    // 如果候选位不够，补充中心层叠位确保数量充足
+    let extraZ = layers;
+    while (slots.length < total) {
+      const offset = extraZ % 2;
+      for (let gx = offset; gx <= cols * 2 - 2 - offset && slots.length < total; gx += 2) {
+        for (let gy = offset; gy <= rows * 2 - 2 - offset && slots.length < total; gy += 2) {
+          slots.push({ gx, gy, z: extraZ });
+        }
+      }
+      extraZ += 1;
+    }
+
+    const chosen = slots.slice(0, total);
+    chosen.sort((a, b) => a.z - b.z || a.gy - b.gy || a.gx - b.gx);
+
+    // 构造精确 3 张一组的牌面池，保证百分百可配对
+    const chosenSymbols = SYMBOLS.slice(0, Math.min(SYMBOLS.length, symbolCount));
+    const faces = [];
+    for (let t = 0; t < triples; t += 1) {
+      const sym = chosenSymbols[t % chosenSymbols.length];
+      faces.push(sym, sym, sym);
+    }
+    shuffleArray(faces, rng);
+
+    return chosen.map((pos, idx) => ({
+      id: idx + 1,
+      gx: pos.gx,
+      gy: pos.gy,
+      z: pos.z,
+      sym: faces[idx],
+      status: 'board', // 'board' | 'dock' | 'temp' | 'cleared'
+      fogUntil: 0,
+    }));
+  }
+
+  function cloneTiles(tiles) {
+    return tiles.map((t) => ({ ...t }));
+  }
+
+  function levelConfigFor(level) {
+    if (level === 1) return { triples: 6, symbolCount: 4, cols: 4, rows: 4, layers: 2 };
+    if (level === 2) return { triples: 15, symbolCount: 6, cols: 5, rows: 5, layers: 4 };
+    if (level === 3) return { triples: 22, symbolCount: 8, cols: 5, rows: 6, layers: 5 };
+    const triples = Math.min(34, 22 + (level - 3) * 3);
+    const symbolCount = Math.min(12, 8 + Math.floor((level - 2) / 2));
+    return { triples, symbolCount, cols: 6, rows: 6, layers: 6 };
+  }
+
+  class StackBoard {
+    constructor(options) {
+      this.boardEl = options.boardEl;
+      this.dockEl = options.dockEl;
+      this.tempRowEl = options.tempRowEl || null;
+      this.toastEl = options.toastEl || null;
+      this.dockLimit = options.dockLimit || 7;
+      this.cols = options.cols;
+      this.rows = options.rows;
+      this.tiles = options.tiles;
+      this.totalCount = options.tiles.length;
+      this.rng = options.rng;
+      this.onUpdate = options.onUpdate || (() => {});
+      this.onCombo = options.onCombo || (() => {});
+      this.onWin = options.onWin || (() => {});
+      this.onLose = options.onLose || (() => {});
+
+      this.dock = [];
+      this.temp = [];
+      this.history = [];
+      this.clearedCount = 0;
+      this.comboCount = 0;
+      this.lastMatchAt = 0;
+      this.boosters = options.boosters || { moveout: 2, undo: 2, shuffle: 2 };
+      this.revivedOnce = false;
+      this.locked = false;
+
+      this.render();
+    }
+
+    isCovered(tile) {
+      if (tile.status !== 'board') return false;
+      for (let i = 0; i < this.tiles.length; i += 1) {
+        const other = this.tiles[i];
+        if (other.status !== 'board' || other.z <= tile.z) continue;
+        if (Math.abs(other.gx - tile.gx) < 2 && Math.abs(other.gy - tile.gy) < 2) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    remainingCount() {
+      return this.totalCount - this.clearedCount;
+    }
+
+    applyFogAttack(count) {
+      const openTiles = this.tiles.filter((t) => t.status === 'board' && !this.isCovered(t));
+      if (openTiles.length === 0) return;
+      shuffleArray(openTiles, Math.random);
+      const expire = Date.now() + 2400;
+      for (let i = 0; i < Math.min(count, openTiles.length); i += 1) {
+        openTiles[i].fogUntil = expire;
+      }
+      audio.playAttack();
+      showToast(this.toastEl, '☁️ 对手放来云雾干扰！');
+      this.render();
+      setTimeout(() => {
+        if (!roundOver) this.render();
+      }, 2450);
+    }
+
+    pickTile(tile) {
+      if (roundOver || this.locked) return;
+      if (tile.status === 'board' && this.isCovered(tile)) {
+        audio.playWall();
+        return;
+      }
+      if (this.dock.length >= this.dockLimit) return;
+
+      audio.unlock();
+      audio.playTap();
+
+      const prevStatus = tile.status;
+      if (prevStatus === 'temp') {
+        const idx = this.temp.indexOf(tile);
+        if (idx >= 0) this.temp.splice(idx, 1);
+      }
+
+      tile.status = 'dock';
+      tile.fogUntil = 0;
+      this.history.push({ tile, prevStatus });
+
+      // 同花色自动靠拢插入
+      let insertAt = this.dock.length;
+      for (let i = this.dock.length - 1; i >= 0; i -= 1) {
+        if (this.dock[i].sym.id === tile.sym.id) {
+          insertAt = i + 1;
+          break;
+        }
+      }
+      this.dock.splice(insertAt, 0, tile);
+
+      // 检测是否凑齐 3 张相同
+      const sameTiles = this.dock.filter((t) => t.sym.id === tile.sym.id);
+      if (sameTiles.length >= 3) {
+        const toClear = sameTiles.slice(0, 3);
+        const now = Date.now();
+        this.comboCount = now - this.lastMatchAt < 4000 ? this.comboCount + 1 : 1;
+        this.lastMatchAt = now;
+
+        this.render(toClear.map((t) => t.id));
+        audio.playPop(this.comboCount);
+        this.locked = true;
+
+        setTimeout(() => {
+          this.locked = false;
+          const clearSet = new Set(toClear.map((t) => t.id));
+          this.dock = this.dock.filter((t) => !clearSet.has(t.id));
+          toClear.forEach((t) => { t.status = 'cleared'; });
+          this.clearedCount += 3;
+          this.history = this.history.filter((h) => !clearSet.has(h.tile.id));
+
+          if (this.comboCount >= 2) {
+            showToast(this.toastEl, `🔥 连消 x${this.comboCount}！`);
+            this.onCombo(this.comboCount);
+          }
+
+          this.render();
+          this.onUpdate();
+
+          if (this.clearedCount >= this.totalCount) {
+            this.onWin();
+          }
+        }, 180);
+        return;
+      }
+
+      this.render();
+      this.onUpdate();
+
+      if (this.dock.length >= this.dockLimit) {
+        this.onLose();
+      }
+    }
+
+    useMoveOut() {
+      if (roundOver || this.locked || this.boosters.moveout <= 0) return false;
+      if (this.dock.length === 0) {
+        showToast(this.toastEl, '卡槽还是空的哦');
+        return false;
+      }
+      const count = Math.min(3, this.dock.length);
+      const moved = this.dock.splice(0, count);
+      moved.forEach((t) => {
+        t.status = 'temp';
+        this.temp.push(t);
+      });
+      this.boosters.moveout -= 1;
+      audio.playPop(2);
+      showToast(this.toastEl, `📤 已移出 ${count} 张到暂存区`);
+      this.render();
+      this.onUpdate();
+      return true;
+    }
+
+    useRevive() {
+      const count = Math.min(3, this.dock.length);
+      if (count === 0) return false;
+      const moved = this.dock.splice(0, count);
+      moved.forEach((t) => {
+        t.status = 'temp';
+        this.temp.push(t);
+      });
+      this.revivedOnce = true;
+      roundOver = false;
+      audio.playWin();
+      showToast(this.toastEl, '✨ 复活成功！继续冲关');
+      this.render();
+      this.onUpdate();
+      return true;
+    }
+
+    useUndo() {
+      if (roundOver || this.locked || this.boosters.undo <= 0) return false;
+      const last = this.history.pop();
+      if (!last) {
+        showToast(this.toastEl, '没有可撤回的步骤啦');
+        return false;
+      }
+      const idx = this.dock.indexOf(last.tile);
+      if (idx >= 0) this.dock.splice(idx, 1);
+      last.tile.status = last.prevStatus;
+      if (last.prevStatus === 'temp') this.temp.push(last.tile);
+      this.boosters.undo -= 1;
+      audio.playTap();
+      showToast(this.toastEl, '↩️ 已撤回一步');
+      this.render();
+      this.onUpdate();
+      return true;
+    }
+
+    useShuffle() {
+      if (roundOver || this.locked || this.boosters.shuffle <= 0) return false;
+      const onBoard = this.tiles.filter((t) => t.status === 'board');
+      if (onBoard.length <= 1) return false;
+      const faces = onBoard.map((t) => t.sym);
+      shuffleArray(faces, Math.random);
+      onBoard.forEach((t, i) => {
+        t.sym = faces[i];
+        t.fogUntil = 0;
+      });
+      this.boosters.shuffle -= 1;
+      audio.playPop(3);
+      showToast(this.toastEl, '🔀 牌面已全部重新洗牌！');
+      this.render();
+      this.onUpdate();
+      return true;
+    }
+
+    render(matchingIds) {
+      const matchSet = new Set(matchingIds || []);
+      const rect = this.boardEl.getBoundingClientRect();
+      const bw = Math.max(180, rect.width || 320);
+      const bh = Math.max(140, rect.height || 320);
+
+      // 计算单张牌像素尺寸，保证完整居中落入画幅
+      const unitW = bw / (this.cols * 2 + 0.6);
+      const unitH = bh / (this.rows * 2 + 0.8);
+      const unit = Math.min(unitW, unitH);
+      const tileW = Math.max(30, Math.min(54, Math.floor(unit * 1.94)));
+      const tileH = Math.round(tileW * 1.08);
+      const gridTotalW = (this.cols * 2 - 2) * unit + tileW;
+      const gridTotalH = (this.rows * 2 - 2) * unit + tileH;
+      const offsetX = Math.max(4, (bw - gridTotalW) / 2);
+      const offsetY = Math.max(4, (bh - gridTotalH) / 2);
+
+      const now = Date.now();
+      this.boardEl.innerHTML = '';
+
+      const activeBoardTiles = this.tiles
+        .filter((t) => t.status === 'board')
+        .sort((a, b) => a.z - b.z || a.gy - b.gy || a.gx - b.gx);
+
+      activeBoardTiles.forEach((tile) => {
+        const covered = this.isCovered(tile);
+        const fogged = tile.fogUntil > now;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'card-tile' + (covered ? ' blocked' : '') + (fogged ? ' fogged' : '');
+        btn.style.width = `${tileW}px`;
+        btn.style.height = `${tileH}px`;
+        btn.style.left = `${Math.round(offsetX + tile.gx * unit)}px`;
+        btn.style.top = `${Math.round(offsetY + tile.gy * unit - tile.z * 2)}px`;
+        btn.style.zIndex = String(tile.z * 10 + 1);
+        btn.style.fontSize = `${Math.round(tileW * 0.56)}px`;
+        btn.setAttribute('aria-label', tile.sym.id);
+
+        const inner = document.createElement('span');
+        inner.className = 'tile-inner';
+        inner.style.background = tile.sym.bg;
+        inner.textContent = tile.sym.icon;
+        btn.appendChild(inner);
+
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          this.pickTile(tile);
+        });
+        this.boardEl.appendChild(btn);
+      });
+
+      // 渲染临时移出区
+      if (this.tempRowEl) {
+        if (this.temp.length > 0) {
+          this.tempRowEl.classList.remove('hidden');
+          this.tempRowEl.innerHTML = '';
+          this.temp.forEach((tile) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'card-tile temp-tile';
+            const inner = document.createElement('span');
+            inner.className = 'tile-inner';
+            inner.style.background = tile.sym.bg;
+            inner.textContent = tile.sym.icon;
+            btn.appendChild(inner);
+            btn.addEventListener('pointerdown', (e) => {
+              e.preventDefault();
+              this.pickTile(tile);
+            });
+            this.tempRowEl.appendChild(btn);
+          });
+        } else {
+          this.tempRowEl.classList.add('hidden');
+          this.tempRowEl.innerHTML = '';
+        }
+      }
+
+      // 渲染底部卡槽
+      this.dockEl.innerHTML = '';
+      for (let i = 0; i < this.dockLimit; i += 1) {
+        const slot = document.createElement('div');
+        slot.className = 'dock-slot';
+        const tile = this.dock[i];
+        if (tile) {
+          const el = document.createElement('div');
+          el.className = 'dock-tile' + (matchSet.has(tile.id) ? ' matching' : '');
+          const inner = document.createElement('span');
+          inner.className = 'tile-inner';
+          inner.style.background = tile.sym.bg;
+          inner.textContent = tile.sym.icon;
+          el.appendChild(inner);
+          slot.appendChild(el);
+        }
+        this.dockEl.appendChild(slot);
+      }
+    }
+  }
+
+  // ===== Lifecycle & UI =====
+  function stopClock() {
+    if (timerId !== null) {
+      clearInterval(timerId);
+      timerId = null;
+    }
+  }
+
+  function startClock() {
+    stopClock();
+    elapsedSec = 0;
+    dom.seedClock.textContent = '0s';
+    dom.duelClock.textContent = '0s';
+    timerId = setInterval(() => {
+      if (roundOver) return;
+      elapsedSec += 1;
+      dom.seedClock.textContent = `${elapsedSec}s`;
+      dom.duelClock.textContent = `${elapsedSec}s`;
+    }, 1000);
+  }
+
+  function updateSfxButtons() {
+    const icon = audio.isEnabled() ? '🔊' : '🔇';
+    dom.btnSfx.textContent = icon;
+    dom.btnDuelSfx.textContent = icon;
+  }
+
+  function syncSoloHud() {
+    if (!soloBoardState) return;
+    dom.hudRemain.textContent = String(soloBoardState.remainingCount());
+    dom.cntMoveout.textContent = String(soloBoardState.boosters.moveout);
+    dom.cntUndo.textContent = String(soloBoardState.boosters.undo);
+    dom.cntShuffle.textContent = String(soloBoardState.boosters.shuffle);
+    dom.btnMoveout.disabled = soloBoardState.boosters.moveout <= 0;
+    dom.btnUndo.disabled = soloBoardState.boosters.undo <= 0;
+    dom.btnShuffle.disabled = soloBoardState.boosters.shuffle <= 0;
+
+    if (currentMode === 'duel-seed') {
+      const pct = Math.round((soloBoardState.clearedCount / soloBoardState.totalCount) * 100);
+      dom.seedProgress.style.width = `${pct}%`;
+      if (activeChallenge) {
+        dom.seedRivalText.textContent = `挑战 ${activeChallenge.challenger}（用时 ${activeChallenge.score}s）· 已清 ${pct}%`;
+      } else {
+        dom.seedRivalText.textContent = `同局镜像挑战（种子 #${currentSeed % 10000}）· 已清 ${pct}%`;
+      }
+    }
+  }
+
+  function syncDuelHud() {
+    if (!p1State || !p2State) return;
+    dom.p1Remain.textContent = String(p1State.remainingCount());
+    dom.p2Remain.textContent = String(p2State.remainingCount());
+    dom.divP1Cleared.textContent = String(p1State.clearedCount);
+    dom.divP2Cleared.textContent = String(p2State.clearedCount);
+    dom.p1ShufCnt.textContent = String(p1State.boosters.shuffle);
+    dom.p2ShufCnt.textContent = String(p2State.boosters.shuffle);
+    dom.btnP1Shuffle.disabled = p1State.boosters.shuffle <= 0;
+    dom.btnP2Shuffle.disabled = p2State.boosters.shuffle <= 0;
+  }
+
+  function renderStats(items) {
+    dom.modalStats.innerHTML = '';
+    items.forEach((item) => {
+      const box = document.createElement('div');
+      box.className = 'stat-box';
+      const label = document.createElement('span');
+      label.textContent = item.label;
+      const val = document.createElement('strong');
+      val.textContent = item.value;
+      box.appendChild(label);
+      box.appendChild(val);
+      dom.modalStats.appendChild(box);
+    });
+  }
+
+  function startMode(mode, options) {
+    const opts = options || {};
+    roundOver = false;
+    currentMode = mode;
+    dom.modal.classList.add('hidden');
+    dom.btnModalRevive.classList.add('hidden');
+    dom.btnModalShare.classList.add('hidden');
+
+    if (opts.seed) currentSeed = opts.seed;
+    else if (mode !== 'duel-seed' || !opts.keepSeed) currentSeed = kit.randomSeed();
+    if (opts.clearChallenge) activeChallenge = null;
+
+    if (mode === 'duel-local') {
+      dom.soloHud.classList.add('hidden');
+      dom.seedBanner.classList.add('hidden');
+      dom.soloStage.classList.add('hidden');
+      dom.soloTempRow.classList.add('hidden');
+      dom.soloDockWrap.classList.add('hidden');
+      dom.soloBoosters.classList.add('hidden');
+      dom.duelStage.classList.remove('hidden');
+
+      dom.p1NameLabel.textContent = params.p1;
+      dom.p2NameLabel.textContent = params.p2;
+      dom.divP1Name.textContent = params.p1;
+      dom.divP2Name.textContent = params.p2;
+      dom.p2Panel.classList.toggle('face-flip', faceFlip);
+
+      const duelCfg = { triples: 12, symbolCount: 6, cols: 5, rows: 3, layers: 3 };
+      const templateTiles = generateLayout(duelCfg, kit.createRng(currentSeed));
+
+      p1State = new StackBoard({
+        boardEl: dom.p1Board,
+        dockEl: dom.p1Dock,
+        toastEl: dom.p1Toast,
+        dockLimit: 6,
+        cols: duelCfg.cols,
+        rows: duelCfg.rows,
+        tiles: cloneTiles(templateTiles),
+        rng: kit.createRng(currentSeed + 1),
+        boosters: { moveout: 0, undo: 0, shuffle: 1 },
+        onUpdate: syncDuelHud,
+        onCombo: () => { if (p2State) p2State.applyFogAttack(2); },
+        onWin: () => finishDuel('p1', `${params.p1} 率先清空全部 36 张牌！`),
+        onLose: () => finishDuel('p2', `${params.p1} 卡槽爆满啦！`),
+      });
+
+      p2State = new StackBoard({
+        boardEl: dom.p2Board,
+        dockEl: dom.p2Dock,
+        toastEl: dom.p2Toast,
+        dockLimit: 6,
+        cols: duelCfg.cols,
+        rows: duelCfg.rows,
+        tiles: cloneTiles(templateTiles),
+        rng: kit.createRng(currentSeed + 2),
+        boosters: { moveout: 0, undo: 0, shuffle: 1 },
+        onUpdate: syncDuelHud,
+        onCombo: () => { if (p1State) p1State.applyFogAttack(2); },
+        onWin: () => finishDuel('p2', `${params.p2} 率先清空全部 36 张牌！`),
+        onLose: () => finishDuel('p1', `${params.p2} 卡槽爆满啦！`),
+      });
+
+      syncDuelHud();
+      startClock();
+      requestAnimationFrame(() => {
+        if (p1State) p1State.render();
+        if (p2State) p2State.render();
+      });
+      return;
+    }
+
+    // Solo or Friend Seed PK
+    dom.duelStage.classList.add('hidden');
+    dom.soloHud.classList.remove('hidden');
+    dom.soloStage.classList.remove('hidden');
+    dom.soloDockWrap.classList.remove('hidden');
+    dom.soloBoosters.classList.remove('hidden');
+
+    const isSeed = mode === 'duel-seed';
+    dom.seedBanner.classList.toggle('hidden', !isSeed);
+
+    const cfg = isSeed
+      ? { triples: 15, symbolCount: 6, cols: 5, rows: 5, layers: 4 }
+      : levelConfigFor(soloLevel);
+
+    dom.hudLevelText.textContent = isSeed ? '镜像 PK' : `第 ${soloLevel} 关`;
+    const layoutSeed = isSeed ? currentSeed : soloLevel * 9187 + 1337;
+    const tiles = generateLayout(cfg, kit.createRng(layoutSeed));
+
+    soloBoardState = new StackBoard({
+      boardEl: dom.soloBoard,
+      dockEl: dom.soloDock,
+      tempRowEl: dom.soloTempRow,
+      toastEl: dom.soloToast,
+      dockLimit: 7,
+      cols: cfg.cols,
+      rows: cfg.rows,
+      tiles,
+      rng: kit.createRng(layoutSeed + 7),
+      boosters: isSeed ? { moveout: 1, undo: 1, shuffle: 1 } : { moveout: 2, undo: 2, shuffle: 2 },
+      onUpdate: syncSoloHud,
+      onWin: () => finishSolo(true),
+      onLose: () => finishSolo(false),
+    });
+
+    syncSoloHud();
+    startClock();
+    requestAnimationFrame(() => {
+      if (soloBoardState) soloBoardState.render();
+    });
+  }
+
+  function finishSolo(won) {
+    if (roundOver) return;
+    roundOver = true;
+    stopClock();
+
+    const cleared = soloBoardState ? soloBoardState.clearedCount : 0;
+    const total = soloBoardState ? soloBoardState.totalCount : 1;
+
+    if (currentMode === 'duel-seed') {
+      if (won) {
+        lastShareCode = kit.encodeChallenge({
+          slug: GAME_ID,
+          seed: currentSeed,
+          challenger: params.p1,
+          score: Math.max(1, elapsedSec),
+          metric: 'time',
+        });
+        dom.btnModalShare.classList.remove('hidden');
+      }
+
+      if (activeChallenge) {
+        const rivalTime = activeChallenge.score;
+        const winner = !won ? 'p2' : elapsedSec < rivalTime ? 'p1' : elapsedSec > rivalTime ? 'p2' : 'draw';
+        if (winner === 'p1') audio.playWin();
+        else audio.playLose();
+
+        dom.modalBadge.textContent = '好友镜像 PK 结算';
+        dom.modalTitle.textContent =
+          winner === 'p1' ? '🎉 极速通关胜出！' : winner === 'draw' ? '🤝 毫秒不差平局！' : '惜败一筹！';
+        dom.modalDesc.textContent = won
+          ? `同一套堆叠牌局，你用时 ${elapsedSec} 秒清盘！`
+          : `卡槽爆满未能清盘，共消除了 ${cleared}/${total} 张。`;
+        renderStats([
+          { label: '你的用时', value: won ? `${elapsedSec}s` : '未清盘' },
+          { label: `${activeChallenge.challenger} 用时`, value: `${rivalTime}s` },
+        ]);
+        dom.btnModalPrimary.textContent = '同局再战一次';
+        dom.btnModalSecondary.textContent = '开启双人同屏竞速';
+
+        kit.postBridge(GAME_ID, 'duel-finish', {
+          mode: 'duel-seed',
+          p1Name: params.p1,
+          p2Name: activeChallenge.challenger,
+          p1Score: won ? Math.max(1, 300 - elapsedSec) : cleared,
+          p2Score: Math.max(1, 300 - rivalTime),
+          winner,
+        });
+      } else {
+        if (won) audio.playWin();
+        else audio.playLose();
+        dom.modalBadge.textContent = '镜像挑战完成';
+        dom.modalTitle.textContent = won ? `🐑 ${elapsedSec}s 极速清盘！` : '卡槽爆满啦';
+        dom.modalDesc.textContent = won
+          ? '复制下方同局挑战码发给好友，看看谁能更快清空同一副牌！'
+          : '差一点就能清盘，再试一次挑战更快速度吧！';
+        renderStats([
+          { label: '已消除', value: `${cleared}/${total}` },
+          { label: '用时', value: `${elapsedSec}s` },
+        ]);
+        dom.btnModalPrimary.textContent = '再来一局';
+        dom.btnModalSecondary.textContent = '双人同屏竞速';
+      }
+
+      dom.modal.classList.remove('hidden');
+      return;
+    }
+
+    // Normal Solo Campaign
+    if (won) {
+      audio.playWin();
+      highestLevel = kit.saveBestNumber(HIGHEST_LVL_KEY, soloLevel + 1);
+      dom.modalBadge.textContent = `第 ${soloLevel} 关通关`;
+      dom.modalTitle.textContent = soloLevel === 1 ? '🎉 有手就行！' : '🐑 羊群王者！';
+      dom.modalDesc.textContent = `仅用时 ${elapsedSec} 秒就清空了全部 ${total} 张牧场牌！`;
+      renderStats([
+        { label: '本关用时', value: `${elapsedSec}s` },
+        { label: '已解锁关卡', value: `第 ${highestLevel} 关` },
+      ]);
+      dom.btnModalPrimary.textContent = `挑战第 ${soloLevel + 1} 关 →`;
+      dom.btnModalSecondary.textContent = '⚔️ 双人同屏竞速';
+    } else {
+      audio.playLose();
+      dom.modalBadge.textContent = '卡槽爆满';
+      dom.modalTitle.textContent = '差一点就过了！';
+      dom.modalDesc.textContent = `已消除 ${cleared}/${total} 张，还差最后几组！`;
+      renderStats([
+        { label: '已消除', value: `${cleared}/${total}` },
+        { label: '本关用时', value: `${elapsedSec}s` },
+      ]);
+      if (soloBoardState && !soloBoardState.revivedOnce) {
+        dom.btnModalRevive.classList.remove('hidden');
+      }
+      dom.btnModalPrimary.textContent = '重新挑战本关';
+      dom.btnModalSecondary.textContent = '⚔️ 双人同屏竞速';
+    }
+
+    dom.modal.classList.remove('hidden');
+  }
+
+  function finishDuel(winner, reason) {
+    if (roundOver) return;
+    roundOver = true;
+    stopClock();
+    audio.playWin();
+
+    const p1Cleared = p1State ? p1State.clearedCount : 0;
+    const p2Cleared = p2State ? p2State.clearedCount : 0;
+
+    dom.modalBadge.textContent = '双人镜像竞速结算';
+    dom.modalTitle.textContent = `🏆 ${winner === 'p1' ? params.p1 : params.p2} 获胜！`;
+    dom.modalDesc.textContent = `${reason} 全程用时 ${elapsedSec} 秒。`;
+    renderStats([
+      { label: `${params.p1} 已消`, value: `${p1Cleared} 张` },
+      { label: `${params.p2} 已消`, value: `${p2Cleared} 张` },
+    ]);
+    dom.btnModalPrimary.textContent = '⚔️ 再战一局';
+    dom.btnModalSecondary.textContent = '切回单人闯关';
+    dom.modal.classList.remove('hidden');
+
+    kit.postBridge(GAME_ID, 'duel-finish', {
+      mode: 'duel-local',
+      p1Name: params.p1,
+      p2Name: params.p2,
+      p1Score: p1Cleared,
+      p2Score: p2Cleared,
+      winner,
+    });
+  }
+
+  // ===== Event Bindings =====
+  dom.btnSfx.addEventListener('click', () => { audio.toggleSfx(); updateSfxButtons(); });
+  dom.btnDuelSfx.addEventListener('click', () => { audio.toggleSfx(); updateSfxButtons(); });
+
+  dom.btnRestart.addEventListener('click', () => {
+    audio.playTap();
+    startMode(currentMode, { keepSeed: Boolean(activeChallenge) });
+  });
+  dom.btnModeDuel.addEventListener('click', () => { audio.playTap(); startMode('duel-local'); });
+  dom.btnBackSolo.addEventListener('click', () => { audio.playTap(); startMode('solo', { clearChallenge: true }); });
+  dom.btnDuelRestart.addEventListener('click', () => { audio.playTap(); startMode('duel-local'); });
+
+  dom.btnFlip.addEventListener('click', () => {
+    audio.playTap();
+    faceFlip = !faceFlip;
+    dom.p2Panel.classList.toggle('face-flip', faceFlip);
+    showToast(dom.p2Toast, faceFlip ? '已切换：面对面翻转' : '已切换：同向直立');
+  });
+
+  dom.btnMoveout.addEventListener('click', () => { if (soloBoardState) soloBoardState.useMoveOut(); });
+  dom.btnUndo.addEventListener('click', () => { if (soloBoardState) soloBoardState.useUndo(); });
+  dom.btnShuffle.addEventListener('click', () => { if (soloBoardState) soloBoardState.useShuffle(); });
+  dom.btnSeedPk.addEventListener('click', () => { audio.playTap(); startMode('duel-seed', { clearChallenge: true }); });
+
+  dom.btnP1Shuffle.addEventListener('click', () => { if (p1State) p1State.useShuffle(); });
+  dom.btnP2Shuffle.addEventListener('click', () => { if (p2State) p2State.useShuffle(); });
+
+  dom.btnModalRevive.addEventListener('click', () => {
+    if (soloBoardState && soloBoardState.useRevive()) {
+      dom.modal.classList.add('hidden');
+      startClock();
+    }
+  });
+
+  dom.btnModalShare.addEventListener('click', async () => {
+    if (!lastShareCode) return;
+    audio.playTap();
+    kit.postBridge(GAME_ID, 'duel-share', { challengeCode: lastShareCode });
+    const copied = await kit.copyText(lastShareCode);
+    dom.btnModalShare.textContent = copied ? '✅ 挑战码已复制！' : `挑战码：${lastShareCode}`;
+    setTimeout(() => {
+      dom.btnModalShare.textContent = '📩 复制同局镜像挑战码';
+    }, 2200);
+  });
+
+  dom.btnModalPrimary.addEventListener('click', () => {
+    audio.playTap();
+    if (currentMode === 'solo' && soloBoardState && soloBoardState.remainingCount() === 0) {
+      soloLevel += 1;
+    }
+    startMode(currentMode, { keepSeed: Boolean(activeChallenge) });
+  });
+
+  dom.btnModalSecondary.addEventListener('click', () => {
+    audio.playTap();
+    if (currentMode === 'duel-local') startMode('solo', { clearChallenge: true });
+    else startMode('duel-local');
+  });
+
+  window.addEventListener('resize', () => {
+    if (soloBoardState) soloBoardState.render();
+    if (p1State) p1State.render();
+    if (p2State) p2State.render();
+  });
+
+  // Boot
+  updateSfxButtons();
+  startMode(currentMode, { seed: currentSeed, keepSeed: true });
+  kit.postBridge(GAME_ID, 'ready', { mode: currentMode });
+})(window);
