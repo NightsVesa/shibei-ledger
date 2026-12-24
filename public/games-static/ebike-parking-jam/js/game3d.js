@@ -23,10 +23,16 @@
   const BASE_BAYS = 5;
   const VISIBLE_QUEUE_MAX = 7;
 
-  // Materials belong to the current scene. Shared static geometries/materials (userData.shared) are preserved.
+  // 在预备工作之间交还主线程，让大厅处理点击和滚动。隐藏 iframe 的 RAF 可能被暂停。
+  function yieldToHall() {
+    return new Promise(resolve => setTimeout(resolve, 0));
+  }
+
+  // Materials belong to the current scene. The small texture palette is shared across levels.
   function disposeModel(root) {
     const resources = new Set();
     root.traverse((obj) => {
+      if (obj.userData.sharedScooterPart || obj.userData.sharedResource) return;
       if (obj.isMesh && obj.geometry && !(obj.geometry.userData && obj.geometry.userData.shared)) {
         resources.add(obj.geometry);
       }
@@ -37,6 +43,33 @@
       }
     });
     resources.forEach((resource) => resource.dispose());
+  }
+
+  function mergeFlatQuads(quads) {
+    const pos = [];
+    const normals = [];
+    const indices = [];
+    let base = 0;
+    for (let i = 0; i < quads.length; i++) {
+      const q = quads[i];
+      const hw = q.w * 0.5;
+      const hd = q.d * 0.5;
+      const y = q.y;
+      pos.push(
+        q.x - hw, y, q.z - hd,
+        q.x + hw, y, q.z - hd,
+        q.x + hw, y, q.z + hd,
+        q.x - hw, y, q.z + hd
+      );
+      normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+      indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+      base += 4;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setIndex(indices);
+    return geo;
   }
 
   function lerp(a, b, t) {
@@ -105,10 +138,15 @@
 
     rafId: null,
     lastTs: 0,
-    canvasWidth: 360,
-    canvasHeight: 640,
-    _projVec: null,
-    _readyPosted: false,
+    nextShadowAt: 0,
+    contextLost: false,
+    active: false,
+    destroyed: false,
+    _onResize: null,
+    _onVisibility: null,
+    _onPageHide: null,
+    _onContextLost: null,
+    _onContextRestored: null,
 
     currentLevel: 1,
     highestUnlocked: 1,
@@ -155,66 +193,207 @@
     toastTimer: null,
     miniToastTimer: null,
 
-    init() {
-      this.canvas = document.getElementById('game-canvas');
-      this.fxLayer = document.getElementById('fx-layer');
-
+    _postBridge(type, payload) {
+      if (!window.frameElement) return;
       try {
-        const savedLvl = parseInt(localStorage.getItem('ebike_highest_lvl') || '1', 10);
-        if (!isNaN(savedLvl) && savedLvl >= 1) this.highestUnlocked = savedLvl;
-        const savedStars = JSON.parse(localStorage.getItem('ebike_level_stars') || '{}');
-        if (savedStars && typeof savedStars === 'object') this.levelStars = savedStars;
+        window.parent.postMessage({
+          source: 'shibei-minigame',
+          gameId: 'ebike-parking-jam',
+          type,
+          ...(payload ? { payload } : {}),
+        }, window.location.origin);
       } catch (_) {}
+    },
 
-      // 按已通关星级校准最高解锁关（清理旧版无锁时误点高关留下的虚假进度，同时 100% 保留真实通关存档）。
-      const maxCleared = Object.keys(this.levelStars).reduce((max, k) => {
-        const n = parseInt(k, 10);
-        return !isNaN(n) && Number(this.levelStars[k]) > 0 ? Math.max(max, n) : max;
-      }, 0);
-      this.highestUnlocked = Math.max(1, maxCleared + 1);
-
-      let resumeLevel = this.highestUnlocked;
-      try {
-        const savedCur = parseInt(localStorage.getItem('ebike_current_lvl') || '', 10);
-        if (!isNaN(savedCur) && savedCur >= 1 && savedCur <= this.highestUnlocked) {
-          resumeLevel = savedCur;
-        }
-        localStorage.setItem('ebike_highest_lvl', String(this.highestUnlocked));
-      } catch (_) {}
-
-      this._initThree();
-      this._bindUI();
-      this._bindInput();
-      this._updateAudioButtons();
-
-      window.addEventListener('resize', () => this.handleResize());
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-          if (this.rafId !== null) {
-            cancelAnimationFrame(this.rafId);
-            this.rafId = null;
-          }
-        } else if (this.rafId === null) {
-          this.lastTs = performance.now();
-          this.rafId = requestAnimationFrame((ts) => this.loop(ts));
-        }
-      });
-
-      this.startLevel(resumeLevel, false);
+    _startLoop() {
+      if (this.rafId !== null || this.destroyed || this.contextLost || !this.active) return;
       this.lastTs = performance.now();
       this.rafId = requestAnimationFrame((ts) => this.loop(ts));
     },
 
+    _stopLoop() {
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+    },
+
+    dispose() {
+      if (this.destroyed) return;
+      this.destroyed = true;
+      this.active = false;
+      this._stopLoop();
+      clearTimeout(this.toastTimer);
+      clearTimeout(this.miniToastTimer);
+      if (this._onResize) window.removeEventListener('resize', this._onResize);
+      if (this._onVisibility) document.removeEventListener('visibilitychange', this._onVisibility);
+      if (this._onPageHide) window.removeEventListener('pagehide', this._onPageHide);
+      if (this.canvas && this._onContextLost) {
+        this.canvas.removeEventListener('webglcontextlost', this._onContextLost);
+      }
+      if (this.canvas && this._onContextRestored) {
+        this.canvas.removeEventListener('webglcontextrestored', this._onContextRestored);
+      }
+      if (Audio && typeof Audio.dispose === 'function') Audio.dispose();
+      if (this.worldGroup) this._clearWorld();
+      if (this.renderer) {
+        this.renderer.dispose();
+        this.renderer = null;
+      }
+    },
+
+    async init() {
+      this.canvas = document.getElementById('game-canvas');
+      this.fxLayer = document.getElementById('fx-layer');
+      const frame = window.frameElement;
+      const preparing = () => frame?.hasAttribute('data-preparing');
+      const startedInHall = preparing();
+      let progressChanged = false;
+      const onStorage = (event) => {
+        if (!event.key || event.key.startsWith('ebike_')) progressChanged = true;
+      };
+      if (startedInHall) window.addEventListener('storage', onStorage);
+
+      try {
+        try {
+          const savedLvl = parseInt(localStorage.getItem('ebike_highest_lvl') || '1', 10);
+          if (!isNaN(savedLvl) && savedLvl >= 1) this.highestUnlocked = savedLvl;
+          const savedStars = JSON.parse(localStorage.getItem('ebike_level_stars') || '{}');
+          if (savedStars && typeof savedStars === 'object') this.levelStars = savedStars;
+        } catch (_) {}
+
+        // 按已通关星级校准最高解锁关（清理旧版无锁时误点高关留下的虚假进度，同时 100% 保留真实通关存档）。
+        const maxCleared = Object.keys(this.levelStars).reduce((max, k) => {
+          const n = parseInt(k, 10);
+          return !isNaN(n) && Number(this.levelStars[k]) > 0 ? Math.max(max, n) : max;
+        }, 0);
+        this.highestUnlocked = Math.max(1, maxCleared + 1);
+
+        let resumeLevel = this.highestUnlocked;
+        try {
+          const savedCur = parseInt(localStorage.getItem('ebike_current_lvl') || '', 10);
+          if (!isNaN(savedCur) && savedCur >= 1 && savedCur <= this.highestUnlocked) {
+            resumeLevel = savedCur;
+          }
+        } catch (_) {}
+
+        this._initThree();
+        if (preparing()) await yieldToHall();
+        if (this.destroyed) return;
+        this._updateAudioButtons();
+        this.startLevel(resumeLevel, false, false);
+
+        this._onResize = () => this.handleResize();
+        this._onVisibility = () => {
+          if (document.hidden) {
+            this._stopLoop();
+            if (Audio && typeof Audio.pauseForBackground === 'function') Audio.pauseForBackground();
+          } else if (this.active && !this.contextLost) {
+            if (Audio && typeof Audio.resumeFromBackground === 'function') Audio.resumeFromBackground();
+            this._startLoop();
+          }
+        };
+        this._onPageHide = () => this.dispose();
+        this._onContextLost = (event) => {
+          event.preventDefault();
+          this.contextLost = true;
+          this._stopLoop();
+        };
+        this._onContextRestored = () => {
+          this.contextLost = false;
+          if (!this.renderer || this.destroyed) return;
+          this.renderer.shadowMap.needsUpdate = true;
+          this.handleResize();
+          if (this.active && !document.hidden) {
+            this.update(0);
+            this.renderer.render(this.scene, this.camera);
+            this._startLoop();
+          }
+        };
+        window.addEventListener('resize', this._onResize);
+        document.addEventListener('visibilitychange', this._onVisibility);
+        window.addEventListener('pagehide', this._onPageHide);
+        this.canvas.addEventListener('webglcontextlost', this._onContextLost, false);
+        this.canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
+
+        if (preparing()) await this._prepareMaterials(preparing);
+        if (this.destroyed) return;
+        if (preparing()) {
+          // 只绘制一次完整场景。大厅不运行游戏循环、不写存档。
+          this.update(0);
+          this.renderer.render(this.scene, this.camera);
+          await new Promise(resolve => {
+            const observer = new MutationObserver(() => {
+              if (preparing()) return;
+              observer.disconnect();
+              resolve();
+            });
+            observer.observe(frame, { attributes: true, attributeFilter: ['data-preparing'] });
+          });
+        }
+        window.removeEventListener('storage', onStorage);
+        if (this.destroyed) return;
+        if (startedInHall && (progressChanged || this.contextLost || this.renderer.getContext().isContextLost())) {
+          window.location.reload();
+          return;
+        }
+
+        try {
+          localStorage.setItem('ebike_highest_lvl', String(this.highestUnlocked));
+          localStorage.setItem('ebike_current_lvl', String(this.currentLevel));
+        } catch (_) {}
+        this._bindUI();
+        this._bindInput();
+        this.active = true;
+        // 切可见后先同步提交一帧真实画面再发出 ready，避免 preserveDrawingBuffer=false 下揭开遮罩闪白。
+        if (startedInHall) this.handleResize();
+        this.update(0);
+        this.renderer.shadowMap.needsUpdate = true;
+        this.renderer.render(this.scene, this.camera);
+        if (!document.hidden && !this.contextLost) {
+          this._startLoop();
+        }
+        this._postBridge('ready');
+      } catch (err) {
+        window.removeEventListener('storage', onStorage);
+        this._postBridge('error', { message: String((err && err.message) || err) });
+        throw err;
+      }
+    },
+
+    async _prepareMaterials(preparing) {
+      // r147 同步编译，按可见材质分批。克隆节点复用原材质，保持场景树和灯光不变。
+      const batch = new THREE.Scene();
+      for (const light of Object.values(this.streetLights)) batch.add(light.clone());
+      const meshes = new Map();
+      this.worldGroup.traverseVisible(obj => {
+        if (obj.isMesh && obj.material.visible) meshes.set(obj.material, obj);
+      });
+      let deadline = 0;
+      for (const mesh of meshes.values()) {
+        if (performance.now() >= deadline) {
+          await yieldToHall();
+          if (!preparing()) return;
+          deadline = performance.now() + 6;
+        }
+        const sample = mesh.clone(false);
+        batch.add(sample);
+        this.renderer.compile(batch, this.camera);
+        batch.remove(sample);
+      }
+      await yieldToHall();
+    },
+
     _initThree() {
-      const isCompact = window.innerWidth <= 640;
       this.renderer = new THREE.WebGLRenderer({
         canvas: this.canvas,
         antialias: true,
         powerPreference: 'high-performance',
       });
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCompact ? 1.5 : 1.75));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = isCompact ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+      this.renderer.shadowMap.autoUpdate = false;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.renderer.outputEncoding = THREE.sRGBEncoding;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 0.87;
@@ -225,7 +404,6 @@
       this.camera = new THREE.PerspectiveCamera(32, 0.52, 0.5, 180);
       this.raycaster = new THREE.Raycaster();
       this.pointerNDC = new THREE.Vector2();
-      this._projVec = new THREE.Vector3();
 
       const hemi = new THREE.HemisphereLight(0xf0f9ff, 0xb1bbcb, 0.58);
       hemi.position.set(0, 30, 0);
@@ -234,12 +412,11 @@
       const sun = new THREE.DirectionalLight(0xfff4dc, 1.15);
       sun.position.set(-14, 34, 10);
       sun.castShadow = true;
-      // 1024x1024 阴影贴图相比 2048x2048 减少 75% 显存与首帧编译/光栅化耗时，在竖屏街机视口下清晰度一致。
-      sun.shadow.mapSize.width = 1024;
-      sun.shadow.mapSize.height = 1024;
+      const shadowSize = Math.min(window.innerWidth, window.innerHeight) <= 500 ? 1024 : 2048;
+      sun.shadow.mapSize.set(shadowSize, shadowSize);
       sun.shadow.camera.near = 6;
       sun.shadow.camera.far = 75;
-      const d = 17;
+      const d = 18;
       sun.shadow.camera.left = -d;
       sun.shadow.camera.right = d;
       sun.shadow.camera.top = d;
@@ -371,12 +548,14 @@
       this.state.frontMarker = null;
     },
 
-    startLevel(levelNum, showBanner) {
+    startLevel(levelNum, showBanner, saveProgress = true) {
       const targetLevel = Math.max(1, Math.min(levelNum, this.highestUnlocked));
       this.currentLevel = targetLevel;
-      try {
-        localStorage.setItem('ebike_current_lvl', String(this.currentLevel));
-      } catch (_) {}
+      if (saveProgress) {
+        try {
+          localStorage.setItem('ebike_current_lvl', String(this.currentLevel));
+        } catch (_) {}
+      }
 
       this._clearWorld();
 
@@ -520,10 +699,11 @@
       // 3 Curbside temporary pull-out pads neatly on the upper-right curb (for "挪出3辆" booster)
       const curbSlots = [];
       const curbZ = dockZ - 2.87;
+      const curbPadGeo = new THREE.PlaneGeometry(1.28, 2.05);
       for (let i = 0; i < 3; i++) {
         const cx = 2.52 + i * 1.48;
         const pad = new THREE.Mesh(
-          new THREE.PlaneGeometry(1.28, 2.05),
+          curbPadGeo,
           new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.14 })
         );
         pad.rotation.x = -Math.PI / 2;
@@ -607,27 +787,24 @@
       ave.receiveShadow = true;
       this.worldGroup.add(ave);
 
-      // Crisp Zebra Crosswalks
-      const whiteLineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+      // Crisp Zebra Crosswalks (merged into 1 draw call)
+      const zebraQuads = [];
       [-outerW * 0.45, outerW * 0.46].forEach((zx) => {
         for (let k = -2; k <= 2; k++) {
-          const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.32), whiteLineMat);
-          stripe.rotation.x = -Math.PI / 2;
-          stripe.position.set(zx, 0.03, dockZ + 0.15 + k * 0.65);
-          this.worldGroup.add(stripe);
+          zebraQuads.push({ x: zx, y: 0.03, z: dockZ + 0.15 + k * 0.65, w: 0.95, d: 0.32 });
         }
       });
+      this.worldGroup.add(new THREE.Mesh(mergeFlatQuads(zebraQuads), new THREE.MeshBasicMaterial({ color: 0xf8fafc })));
 
-      // Dashed white lane line
+      // Dashed white lane line (merged into 1 draw call + 1 material)
+      const dashQuads = [];
       for (let x = -18; x <= 18; x += 2.0) {
-        const dash = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.95, 0.12),
-          new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 })
-        );
-        dash.rotation.x = -Math.PI / 2;
-        dash.position.set(x, 0.03, roadMidTop);
-        this.worldGroup.add(dash);
+        dashQuads.push({ x, y: 0.03, z: roadMidTop, w: 0.95, d: 0.12 });
       }
+      this.worldGroup.add(new THREE.Mesh(
+        mergeFlatQuads(dashQuads),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 })
+      ));
 
       // Carry the road markings around the perimeter, leaving the playable tiles clear.
       const lanes = new THREE.Group();
@@ -684,20 +861,16 @@
       plazaTop.receiveShadow = true;
       this.worldGroup.add(plazaTop);
 
-      // Sunny yellow boundary line around parking grid
+      // Sunny yellow boundary line around parking grid (merged into 1 draw call)
       const borderMat = new THREE.MeshBasicMaterial({ color: M3D.srgbColor(palette.line), toneMapped: false });
       const bThick = 0.09;
-      const bTop = new THREE.Mesh(new THREE.PlaneGeometry(gridW + bThick * 2, bThick), borderMat);
-      bTop.rotation.x = -Math.PI / 2;
-      bTop.position.set(0, 0.172, minZ - bThick / 2);
-      const bBot = bTop.clone();
-      bBot.position.z = maxZ + bThick / 2;
-      const bLeft = new THREE.Mesh(new THREE.PlaneGeometry(bThick, gridD + bThick * 2), borderMat);
-      bLeft.rotation.x = -Math.PI / 2;
-      bLeft.position.set(minX - bThick / 2, 0.172, lotCenterZ);
-      const bRight = bLeft.clone();
-      bRight.position.x = maxX + bThick / 2;
-      this.worldGroup.add(bTop, bBot, bLeft, bRight);
+      const borderMesh = new THREE.Mesh(mergeFlatQuads([
+        { x: 0, y: 0.172, z: minZ - bThick / 2, w: gridW + bThick * 2, d: bThick },
+        { x: 0, y: 0.172, z: maxZ + bThick / 2, w: gridW + bThick * 2, d: bThick },
+        { x: minX - bThick / 2, y: 0.172, z: lotCenterZ, w: bThick, d: gridD + bThick * 2 },
+        { x: maxX + bThick / 2, y: 0.172, z: lotCenterZ, w: bThick, d: gridD + bThick * 2 },
+      ]), borderMat);
+      this.worldGroup.add(borderMesh);
     },
 
     _initRiderQueue(colorIndices) {
@@ -778,23 +951,21 @@
       const rect = wrap.getBoundingClientRect();
       const W = Math.max(280, Math.floor(rect.width));
       const H = Math.max(360, Math.floor(rect.height));
-      this.canvasWidth = W;
-      this.canvasHeight = H;
-      if (this.state.rushBadgeEl) {
-        this.state.rushBadgeHalfW = 0;
-      }
 
       this.renderer.setSize(W, H, false);
       this.camera.aspect = W / H;
       this.camera.updateProjectionMatrix();
 
       this._fitCamera(W, H);
+      this.state.projectionDirty = true;
+      this.renderer.shadowMap.needsUpdate = true;
     },
 
     _fitCamera(W, H) {
       const st = this.state;
       const { maxX, maxZ, dockZ, lotCenterZ, dockSlots } = st.geom;
       const stage = this.canvas.getBoundingClientRect();
+      st.stageRect = stage;
       const top = document.querySelector('.floating-hud-top').getBoundingClientRect().bottom - stage.top + 39;
       const bottom = document.querySelector('.floating-powerups').getBoundingClientRect().top - stage.top - 44;
       const camera = this.camera;
@@ -1633,9 +1804,9 @@
       }, 320);
     },
 
-    /* ---------------- Main 60fps 3D Loop ---------------- */
+    /* ---------------- Main 3D Loop ---------------- */
     loop(ts) {
-      if (document.hidden) {
+      if (this.destroyed || this.contextLost || !this.active || document.hidden) {
         this.rafId = null;
         return;
       }
@@ -1643,19 +1814,14 @@
       this.lastTs = ts;
 
       this.update(dt);
-      this.renderer.render(this.scene, this.camera);
-
-      if (!this._readyPosted) {
-        this._readyPosted = true;
-        try {
-          if (window.parent && window.parent !== window) {
-            window.parent.postMessage(
-              { source: 'shibei-minigame', gameId: 'ebike-parking-jam', type: 'ready' },
-              window.location.origin
-            );
-          }
-        } catch (_) {}
+      // 静止车阵只有乘客和挂锁轻微摆动。行车、消除与道具动画期间逐帧更新阴影。
+      const st = this.state;
+      if (ts >= this.nextShadowAt || st.boardingRiders.length || st.particles3D.length ||
+          st.bikes.some(b => b.status === 'driving' || b.status === 'clearing' || b.bonkTimer > 0 || b.jiggleTimer > 0)) {
+        this.renderer.shadowMap.needsUpdate = true;
       }
+      if (this.renderer.shadowMap.needsUpdate) this.nextShadowAt = ts + 120;
+      this.renderer.render(this.scene, this.camera);
 
       this.rafId = requestAnimationFrame((t) => this.loop(t));
     },
@@ -1665,7 +1831,8 @@
       st.time += dt;
       if (st.phase === 'playing') st.levelElapsed += dt;
 
-      if (st.camBasePos && st.camLookAt) {
+      if (st.screenShake > 0 || st.cameraShaking) {
+        st.cameraShaking = st.screenShake > 0.01;
         if (st.screenShake > 0.01) {
           st.screenShake = Math.max(0, st.screenShake - dt * 2.8);
           const m = st.screenShake * 0.42;
@@ -1675,9 +1842,12 @@
             st.camBasePos.z + (Math.random() - 0.5) * m
           );
         } else {
+          st.screenShake = 0;
           this.camera.position.copy(st.camBasePos);
         }
         this.camera.lookAt(st.camLookAt);
+        this.camera.updateMatrixWorld();
+        st.projectionDirty = true;
       }
 
       if (st.comboTimer > 0) {
@@ -1854,6 +2024,7 @@
           b.model.root.position.set(b.wx, 0.04, b.wz);
           b.model.root.rotation.set(0, b.yaw, 0);
         } else if (b.status === 'curb') {
+          if (st.tutorialBikeId === b.id) st.projectionDirty = true;
           const slot = st.geom.curbSlots[b.curbSlotIndex];
           if (slot) {
             b.wx = lerp(b.wx, slot.x, Math.min(1, dt * 15));
@@ -1915,34 +2086,30 @@
     },
 
     _projectToScreen(x, y, z) {
-      const v = this._projVec.set(x, y, z).project(this.camera);
-      const w = this.canvasWidth;
-      const h = this.canvasHeight;
+      const v = new THREE.Vector3(x, y, z).project(this.camera);
+      const rect = this.state.stageRect;
       return {
-        x: (v.x * 0.5 + 0.5) * w,
-        y: (-v.y * 0.5 + 0.5) * h,
-        w,
-        h,
+        x: (v.x * 0.5 + 0.5) * rect.width,
+        y: (-v.y * 0.5 + 0.5) * rect.height,
+        w: rect.width,
+        h: rect.height,
       };
     },
 
     _updateProjectedOverlays(dt) {
       const st = this.state;
 
-      if (st.rushBadgeEl && st.riderQueue.length) {
+      if (st.projectionDirty && st.rushBadgeEl && st.riderQueue.length) {
         const front = st.geom.queuePositions[0];
         const pt = this._projectToScreen(front.x, 2.24, front.z - 0.46);
         // Keep the order badge clear of the street sign on narrow phones.
         const gate = this._projectToScreen(st.geom.entrance.x + 1.9, 2.04, st.geom.dockZ - 3.27);
-        if (!st.rushBadgeHalfW) {
-          st.rushBadgeHalfW = st.rushBadgeEl.offsetWidth / 2;
-        }
-        const half = st.rushBadgeHalfW;
+        const half = st.rushBadgeEl.offsetWidth / 2;
         const x = Math.min(pt.w - half - 6, Math.max(pt.x, gate.x + half + 5));
         st.rushBadgeEl.style.transform = 'translate(-50%, -100%) translate(' + x + 'px,' + (pt.y - 4) + 'px)';
       }
 
-      if (st.tutorialBikeId !== null) {
+      if (st.projectionDirty && st.tutorialBikeId !== null) {
         const bike = this._getBikeById(st.tutorialBikeId);
         const pt = this._projectToScreen(bike.wx, 1.18, bike.wz);
         const along = this._projectToScreen(bike.wx - Math.sin(bike.yaw), 1.18, bike.wz - Math.cos(bike.yaw));
@@ -1953,6 +2120,7 @@
         st.tutorialEl.style.transform = `translate(-50%, -50%) translate(${pt.x}px, ${pt.y}px) rotate(${angle}rad) scale(${length / 90}, ${width / 46})`;
       }
 
+      st.projectionDirty = false;
       for (let i = st.popups.length - 1; i >= 0; i--) {
         const pop = st.popups[i];
         pop.life -= dt;
@@ -2018,6 +2186,7 @@
 
     _syncOrder() {
       const st = this.state;
+      st.projectionDirty = true;
       const front = st.riderQueue[0];
       const badge = st.rushBadgeEl;
       const tip = document.getElementById('guide-line');
@@ -2038,7 +2207,6 @@
       badge.style.setProperty('--order', front.theme.body);
       badge.textContent = name + ' ' + count + '/3';
       badge.setAttribute('aria-label', '急单，' + name + count + '辆，集齐三辆得双倍分');
-      st.rushBadgeHalfW = 0;
       if (this._hasPendingMatch()) return;
 
       const free = st.unlockedSlots - st.dockList.length;

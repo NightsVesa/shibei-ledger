@@ -5,6 +5,9 @@ import type {
   AiProtocol,
   CategoryKind,
   FontPreset,
+  GameDuelMode,
+  GameDuelStatus,
+  MultiplayerGameSlug,
   RecurrenceFrequency,
   SubscriptionCycle,
   SubscriptionStatus,
@@ -555,7 +558,11 @@ export type ApiErrorCode =
   | 'recurring_not_found'
   | 'subscription_not_found'
   | 'ai_channel_not_found'
+  | 'duel_not_found'
   | 'export_too_large'
+  // 双人对战
+  | 'same_member_duel'
+  | 'invalid_duel_transition'
   // 金额、退款与转账形态
   | 'amount_invalid'
   | 'amount_overflow'
@@ -583,4 +590,44 @@ export type ApiErrorCode =
 export interface ApiErrorBody {
   error: string
   code: ApiErrorCode
+}
+
+export interface GameDuelDto {
+  id: string
+  gameSlug: MultiplayerGameSlug
+  mode: GameDuelMode
+  status: GameDuelStatus
+  seed: number
+  challengerMemberId: string
+  challengerName: string
+  opponentMemberId: string
+  opponentName: string
+  challengerScore: number | null
+  opponentScore: number | null
+  winnerMemberId: string | null
+  winnerName: string | null
+  isDraw: boolean
+  expiresAt: string
+  acceptedAt: string | null
+  completedAt: string | null
+  createdAt: string
+}
+
+export interface GameDuelScoreboardItemDto {
+  memberId: string
+  memberName: string
+  wins: number
+}
+
+export interface GameDuelsResponse {
+  incoming: GameDuelDto[]
+  outgoing: GameDuelDto[]
+  active: GameDuelDto[]
+  history: GameDuelDto[]
+  scoreboard: GameDuelScoreboardItemDto[]
+  draws: number
+}
+
+export interface GameDuelResponse {
+  duel: GameDuelDto
 }

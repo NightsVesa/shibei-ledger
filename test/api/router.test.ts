@@ -36,6 +36,8 @@ const protectedRoutes = [
   ['POST', '/api/recurring/run'],
   ['GET', '/api/subscriptions'], ['POST', '/api/subscriptions'],
   ['PATCH', `/api/subscriptions/${ID}`], ['DELETE', `/api/subscriptions/${ID}`],
+  ['GET', '/api/game-duels'], ['POST', '/api/game-duels'],
+  ['GET', `/api/game-duels/${ID}`], ['PATCH', `/api/game-duels/${ID}`],
   ['GET', '/api/summary'], ['GET', '/api/stats'], ['GET', '/api/export'],
   ['GET', '/api/offline'], ['GET', '/api/themes/catalog'],
 ] as const

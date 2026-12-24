@@ -1,0 +1,264 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, test, vi } from 'vitest'
+import type { ApiRequest, ApiResponse, Handler } from '../../server/_lib/http.ts'
+import listCreateHandler from '../../server/game-duels/index.ts'
+import itemHandler from '../../server/game-duels/[id].ts'
+
+const { mockSelect, mockInsert, mockUpdate, mockRequireAuth } = vi.hoisted(() => ({
+  mockSelect: vi.fn(),
+  mockInsert: vi.fn(),
+  mockUpdate: vi.fn(),
+  mockRequireAuth: vi.fn(),
+}))
+
+vi.mock('../../server/_lib/db.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../server/_lib/db.ts')>(),
+  db: () => ({
+    select: mockSelect,
+    insert: mockInsert,
+    update: mockUpdate,
+  }),
+}))
+
+vi.mock('../../server/_lib/auth.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../server/_lib/auth.ts')>(),
+  requireSession: mockRequireAuth,
+}))
+
+const MEMBER_A = '11111111-1111-4111-8111-111111111111'
+const MEMBER_B = '22222222-2222-4222-8222-222222222222'
+const DUEL_ID = '33333333-3333-4333-8333-333333333333'
+
+const BASE_DUEL = {
+  id: DUEL_ID,
+  gameSlug: 'fruit-merge' as const,
+  mode: 'duel-seed' as const,
+  status: 'pending' as const,
+  seed: 456789,
+  challengerMemberId: MEMBER_A,
+  opponentMemberId: MEMBER_B,
+  challengerScore: null as number | null,
+  opponentScore: null as number | null,
+  winnerMemberId: null as string | null,
+  isDraw: false,
+  expiresAt: new Date(Date.now() + 600_000),
+  acceptedAt: null as Date | null,
+  completedAt: null as Date | null,
+  createdAt: new Date('2026-12-24T03:00:00.000Z'),
+  updatedAt: new Date('2026-12-24T03:00:00.000Z'),
+}
+
+async function invoke(
+  handler: Handler,
+  opts: { method: string; body?: unknown; query?: Record<string, string>; params?: Record<string, string> },
+) {
+  let raw = ''
+  const req = {
+    method: opts.method,
+    body: opts.body,
+    query: opts.query ?? {},
+    params: opts.params ?? {},
+    headers: { host: 'localhost:5173', origin: 'http://localhost:5173' },
+  } as unknown as ApiRequest
+  const resState = {
+    statusCode: 200,
+    headersSent: false,
+    writableEnded: false,
+    setHeader() {},
+    end(chunk = '') {
+      raw = String(chunk)
+      resState.writableEnded = true
+    },
+  }
+  await handler(req, resState as unknown as ApiResponse)
+  return {
+    status: resState.statusCode,
+    body: raw ? (JSON.parse(raw) as Record<string, any>) : null,
+  }
+}
+
+describe('/api/game-duels 双人记账成员对战接口', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockRequireAuth.mockResolvedValue(undefined)
+  })
+
+  test('GET /api/game-duels 返回待应战提醒、进行中对局与双人成员战绩统计', async () => {
+    const completedDuel = {
+      ...BASE_DUEL,
+      id: '44444444-4444-4444-8444-444444444444',
+      status: 'completed' as const,
+      challengerScore: 1500,
+      opponentScore: 1200,
+      winnerMemberId: MEMBER_A,
+      completedAt: new Date('2026-12-24T02:55:00.000Z'),
+    }
+
+    mockSelect
+      .mockReturnValueOnce({
+        from: () => ({
+          where: async () => [
+            { id: MEMBER_A, name: '阿明', archivedAt: null },
+            { id: MEMBER_B, name: '小红', archivedAt: null },
+          ],
+        }),
+      })
+      .mockReturnValueOnce({
+        from: () => ({
+          orderBy: () => ({
+            limit: async () => [BASE_DUEL, completedDuel],
+          }),
+        }),
+      })
+
+    const res = await invoke(listCreateHandler, { method: 'GET', query: { memberId: MEMBER_B } })
+    expect(res.status).toBe(200)
+    expect(res.body?.incoming).toHaveLength(1)
+    expect(res.body?.incoming[0].challengerName).toBe('阿明')
+    expect(res.body?.incoming[0].opponentName).toBe('小红')
+    expect(res.body?.history).toHaveLength(1)
+    expect(res.body?.scoreboard).toEqual([
+      { memberId: MEMBER_A, memberName: '阿明', wins: 1 },
+      { memberId: MEMBER_B, memberName: '小红', wins: 0 },
+    ])
+  })
+
+  test('POST /api/game-duels 校验双方成员不同并创建待应战邀请', async () => {
+    // 同一成员不能挑战自己
+    const sameRes = await invoke(listCreateHandler, {
+      method: 'POST',
+      body: {
+        gameSlug: 'fruit-merge',
+        mode: 'duel-seed',
+        challengerMemberId: MEMBER_A,
+        opponentMemberId: MEMBER_A,
+      },
+    })
+    expect(sameRes.status).toBe(400)
+
+    // 正常发起挑战（霓虹冰球自动归一化为 duel-local）
+    mockSelect.mockReturnValueOnce({
+      from: () => ({
+        where: async () => [
+          { id: MEMBER_A, name: '阿明' },
+          { id: MEMBER_B, name: '小红' },
+        ],
+      }),
+    })
+    mockUpdate.mockReturnValueOnce({
+      set: () => ({
+        where: async () => [],
+      }),
+    })
+    mockInsert.mockReturnValueOnce({
+      values: (vals: Record<string, unknown>) => ({
+        returning: async () => [{ ...BASE_DUEL, ...vals, id: DUEL_ID }],
+      }),
+    })
+
+    const okRes = await invoke(listCreateHandler, {
+      method: 'POST',
+      body: {
+        gameSlug: 'neon-air-hockey',
+        mode: 'duel-seed',
+        challengerMemberId: MEMBER_A,
+        opponentMemberId: MEMBER_B,
+        seed: 888888,
+      },
+    })
+
+    expect(okRes.status).toBe(201)
+    expect(okRes.body?.duel.mode).toBe('duel-local')
+    expect(okRes.body?.duel.challengerName).toBe('阿明')
+    expect(okRes.body?.duel.opponentName).toBe('小红')
+    expect(okRes.body?.duel.status).toBe('pending')
+  })
+
+  test('PATCH /api/game-duels/:id 仅允许被挑战成员应战，并支持双人比分结算判定胜者', async () => {
+    // 1. 发起人自己不能代替对手应战
+    mockSelect.mockReturnValueOnce({
+      from: () => ({
+        where: () => ({
+          limit: async () => [BASE_DUEL],
+        }),
+      }),
+    })
+    const forbiddenAccept = await invoke(itemHandler, {
+      method: 'PATCH',
+      params: { id: DUEL_ID },
+      body: { action: 'accept', memberId: MEMBER_A },
+    })
+    expect(forbiddenAccept.status).toBe(403)
+
+    // 2. 被挑战成员应战成功 -> status 变为 accepted
+    mockSelect
+      .mockReturnValueOnce({
+        from: () => ({
+          where: () => ({
+            limit: async () => [BASE_DUEL],
+          }),
+        }),
+      })
+      .mockReturnValueOnce({
+        from: async () => [
+          { id: MEMBER_A, name: '阿明' },
+          { id: MEMBER_B, name: '小红' },
+        ],
+      })
+    mockUpdate.mockReturnValueOnce({
+      set: (vals: Record<string, unknown>) => ({
+        where: () => ({
+          returning: async () => [{ ...BASE_DUEL, ...vals }],
+        }),
+      }),
+    })
+
+    const acceptedRes = await invoke(itemHandler, {
+      method: 'PATCH',
+      params: { id: DUEL_ID },
+      body: { action: 'accept', memberId: MEMBER_B },
+    })
+    expect(acceptedRes.status).toBe(200)
+    expect(acceptedRes.body?.duel.status).toBe('accepted')
+
+    // 3. 双方成绩都提交后自动结算胜负
+    const acceptedWithP1Score = {
+      ...BASE_DUEL,
+      status: 'accepted' as const,
+      challengerScore: 980,
+      opponentScore: null,
+    }
+    mockSelect
+      .mockReturnValueOnce({
+        from: () => ({
+          where: () => ({
+            limit: async () => [acceptedWithP1Score],
+          }),
+        }),
+      })
+      .mockReturnValueOnce({
+        from: async () => [
+          { id: MEMBER_A, name: '阿明' },
+          { id: MEMBER_B, name: '小红' },
+        ],
+      })
+    mockUpdate.mockReturnValueOnce({
+      set: (vals: Record<string, unknown>) => ({
+        where: () => ({
+          returning: async () => [{ ...acceptedWithP1Score, ...vals }],
+        }),
+      }),
+    })
+
+    const finishRes = await invoke(itemHandler, {
+      method: 'PATCH',
+      params: { id: DUEL_ID },
+      body: { action: 'submit-score', memberId: MEMBER_B, score: 1340 },
+    })
+    expect(finishRes.status).toBe(200)
+    expect(finishRes.body?.duel.status).toBe('completed')
+    expect(finishRes.body?.duel.winnerMemberId).toBe(MEMBER_B)
+    expect(finishRes.body?.duel.winnerName).toBe('小红')
+    expect(finishRes.body?.duel.isDraw).toBe(false)
+  })
+})

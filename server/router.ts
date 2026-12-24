@@ -13,6 +13,8 @@ import categories from './categories/index.ts'
 import category from './categories/[id].ts'
 import cronRun from './cron/run.ts'
 import exportData from './export.ts'
+import gameDuels from './game-duels/index.ts'
+import gameDuel from './game-duels/[id].ts'
 import health from './health.ts'
 import members from './members/index.ts'
 import member from './members/[id].ts'
@@ -44,6 +46,7 @@ const exactRoutes = new Map<string, Handler>([
   ['categories', categories],
   ['cron', cronRun],
   ['export', exportData],
+  ['game-duels', gameDuels],
   ['health', health],
   ['members', members],
   ['offline', offline],
@@ -63,6 +66,7 @@ const resourceRoutes = new Map<string, Handler>([
   ['ai-channels', aiChannel],
   ['budgets', budget],
   ['categories', category],
+  ['game-duels', gameDuel],
   ['recurring', recurringRule],
   ['subscriptions', subscription],
   ['transactions', transaction],

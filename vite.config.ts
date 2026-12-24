@@ -1,7 +1,8 @@
+import { readFile, readdir } from 'node:fs/promises'
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import vue from '@vitejs/plugin-vue'
-import { defineConfig } from 'vite'
+import { defineConfig, minify } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { PWA_MANIFEST } from './pwa-manifest.ts'
 import { devApi } from './tools/dev-api.ts'
@@ -11,6 +12,23 @@ export default defineConfig({
   plugins: [
     vue(),
     tailwindcss(),
+
+    // public 默认原样复制。保留独立入口和经典脚本的执行顺序，仅压缩自有游戏脚本。
+    {
+      name: 'minify-arcade-scripts',
+      apply: 'build',
+      async generateBundle() {
+        const root = new URL('./public/games-static/', import.meta.url)
+        for (const path of await readdir(root, { recursive: true })) {
+          const file = path.replaceAll('\\', '/')
+          if (!/^(?:_shared|[^/]+\/js)\/[^/]+\.js$/.test(file)) continue
+          const source = await readFile(new URL(file, root), 'utf8')
+          const result = await minify(file, source)
+          if (result.errors.length) this.error(result.errors[0].message)
+          this.emitFile({ type: 'asset', fileName: `games-static/${file}`, source: result.code })
+        }
+      },
+    },
 
     // 开发服务器同时提供 API。
     devApi(),
@@ -29,7 +47,57 @@ export default defineConfig({
         navigateFallback: '/index.html',
         // 私人数据由 IndexedDB 和同步队列管理，API 与小游戏静态包均不走 SPA 回退。
         navigateFallbackDenylist: [/^\/api\//, /^\/games-static\//],
-        runtimeCaching: [],
+        // 小游戏静态包采用运行时缓存：大型库 CacheFirst、入口 HTML NetworkFirst（防发版吐旧）、带版本脚本样式 SWR。
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => /^\/games-static\/[^/]+\/lib\/.+\.js$/.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'shibei-games-vendor-v1',
+              expiration: {
+                maxEntries: 20,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+              },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            urlPattern: ({ url }) => /^\/games-static\/[^/]+\/index\.html$/.test(url.pathname),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'shibei-games-html-v2',
+              networkTimeoutSeconds: 2,
+              plugins: [{
+                // 模式、昵称和挑战码只由 iframe 读取。共用静态入口，离线切模式也可命中同一缓存。
+                cacheKeyWillBeUsed: async ({ request }) => {
+                  const url = new URL(request.url)
+                  for (const key of ['mode', 'p1', 'p2', 'seed', 'duelId', 'role', 'challenge']) {
+                    url.searchParams.delete(key)
+                  }
+                  return url.href
+                },
+              }],
+              expiration: {
+                maxEntries: 20,
+                maxAgeSeconds: 60 * 60 * 24 * 7,
+              },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            urlPattern: ({ url }) =>
+              /^\/games-static\/.+\.(?:js|css)$/.test(url.pathname),
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'shibei-games-runtime-v2',
+              expiration: {
+                maxEntries: 80,
+                maxAgeSeconds: 60 * 60 * 24 * 7,
+              },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+        ],
         cleanupOutdatedCaches: true,
       },
       devOptions: { enabled: false },

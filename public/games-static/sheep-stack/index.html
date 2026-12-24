@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>羊羊叠叠乐 · 多层堆叠三消</title>
+  <link rel="preload" href="../_shared/arcade-kit.js" as="script" />
+  <link rel="preload" href="js/game.js?v=2" as="script" />
+  <link rel="stylesheet" href="css/style.css?v=2" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- 单人 / 种子 PK 顶部 HUD -->
+    <header id="solo-hud" class="top-hud">
+      <div class="hud-left">
+        <div class="pill-badge level-badge">
+          <span id="hud-level-text">第 1 关</span>
+        </div>
+        <div class="pill-badge remain-badge">
+          剩 <strong id="hud-remain">18</strong> 张
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <button id="btn-mode-duel" type="button" class="pill-btn">⚔️ 双人</button>
+        <button id="btn-sfx" type="button" class="icon-btn" title="音效开关" aria-label="音效开关">🔊</button>
+        <button id="btn-restart" type="button" class="icon-btn" title="重开本关" aria-label="重开本关">↻</button>
+      </div>
+    </header>
+
+    <!-- 种子 PK 状态条 -->
+    <div id="seed-banner" class="seed-banner hidden">
+      <div class="seed-row">
+        <span id="seed-rival-text">好友同局镜像挑战</span>
+        <strong id="seed-clock">0s</strong>
+      </div>
+      <div class="seed-track">
+        <div id="seed-progress" class="seed-progress"></div>
+      </div>
+    </div>
+
+    <!-- 单人牌桌区域 -->
+    <main id="solo-stage" class="solo-stage">
+      <div id="solo-board" class="tile-board" aria-label="羊羊叠叠乐牌桌"></div>
+      <div id="solo-toast" class="float-toast hidden"></div>
+    </main>
+
+    <!-- 临时移出区（使用移出3张道具后显示） -->
+    <div id="solo-temp-row" class="temp-row hidden" aria-label="临时移出区"></div>
+
+    <!-- 单人 7 格木质卡槽 -->
+    <div id="solo-dock-wrap" class="dock-wrap">
+      <div id="solo-dock" class="dock-slots" aria-label="消除卡槽"></div>
+    </div>
+
+    <!-- 单人三大经典道具 + 镜像 PK 入口 -->
+    <footer id="solo-boosters" class="booster-bar">
+      <button id="btn-moveout" type="button" class="booster-btn booster-blue">
+        <span class="b-ico">📤</span>
+        <span class="b-txt">移出3张</span>
+        <span id="cnt-moveout" class="b-cnt">2</span>
+      </button>
+      <button id="btn-undo" type="button" class="booster-btn booster-amber">
+        <span class="b-ico">↩️</span>
+        <span class="b-txt">撤回</span>
+        <span id="cnt-undo" class="b-cnt">2</span>
+      </button>
+      <button id="btn-shuffle" type="button" class="booster-btn booster-green">
+        <span class="b-ico">🔀</span>
+        <span class="b-txt">洗牌</span>
+        <span id="cnt-shuffle" class="b-cnt">2</span>
+      </button>
+      <button id="btn-seed-pk" type="button" class="booster-btn booster-purple">
+        <span class="b-ico">🐑</span>
+        <span class="b-txt">镜像PK</span>
+        <span class="b-cnt">同局</span>
+      </button>
+    </footer>
+
+    <!-- 双人同屏竞速消消战 -->
+    <section id="duel-stage" class="duel-stage hidden">
+      <div id="p2-panel" class="duel-half p2-half face-flip">
+        <div class="half-top-meta">
+          <span id="p2-name-label" class="half-name p2-name">蓝方</span>
+          <span class="half-remain">剩 <strong id="p2-remain">36</strong> 张</span>
+          <button id="btn-p2-shuffle" type="button" class="half-mini-btn">🔀 洗牌(<span id="p2-shuf-cnt">1</span>)</button>
+        </div>
+        <div id="p2-board" class="tile-board duel-board"></div>
+        <div id="p2-dock" class="dock-slots duel-dock"></div>
+        <div id="p2-toast" class="half-toast hidden"></div>
+      </div>
+
+      <div class="duel-divider">
+        <div class="div-pill p1-div">
+          <span id="div-p1-name">红方</span>
+          <strong id="div-p1-cleared">0</strong>
+        </div>
+        <div class="div-center">
+          <span id="duel-clock" class="duel-clock">0s</span>
+          <button id="btn-flip" type="button" class="mini-ctrl" title="切换面对面翻转/直立视角">🔄</button>
+          <button id="btn-duel-sfx" type="button" class="mini-ctrl" title="音效开关">🔊</button>
+          <button id="btn-duel-restart" type="button" class="mini-ctrl" title="再来一局">↻</button>
+          <button id="btn-back-solo" type="button" class="mini-ctrl" title="切回单人模式">单人</button>
+        </div>
+        <div class="div-pill p2-div">
+          <strong id="div-p2-cleared">0</strong>
+          <span id="div-p2-name">蓝方</span>
+        </div>
+      </div>
+
+      <div id="p1-panel" class="duel-half p1-half">
+        <div class="half-top-meta">
+          <span id="p1-name-label" class="half-name p1-name">红方</span>
+          <span class="half-remain">剩 <strong id="p1-remain">36</strong> 张</span>
+          <button id="btn-p1-shuffle" type="button" class="half-mini-btn">🔀 洗牌(<span id="p1-shuf-cnt">1</span>)</button>
+        </div>
+        <div id="p1-board" class="tile-board duel-board"></div>
+        <div id="p1-dock" class="dock-slots duel-dock"></div>
+        <div id="p1-toast" class="half-toast hidden"></div>
+      </div>
+    </section>
+
+    <!-- 结算弹窗 -->
+    <div id="result-modal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div id="modal-badge" class="modal-badge">牧场捷报</div>
+        <h2 id="modal-title" class="modal-title">通关成功！</h2>
+        <p id="modal-desc" class="modal-desc">所有小羊方块都已消除干净！</p>
+        <div id="modal-stats" class="modal-stats"></div>
+        <div class="modal-actions">
+          <button id="btn-modal-share" type="button" class="cta-btn cta-amber hidden">📩 复制同局镜像挑战码</button>
+          <button id="btn-modal-revive" type="button" class="cta-btn cta-gold hidden">✨ 免广复活（移出3张继续）</button>
+          <button id="btn-modal-primary" type="button" class="cta-btn cta-green">下一关</button>
+          <button id="btn-modal-secondary" type="button" class="ghost-btn">切换模式</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="../_shared/arcade-kit.js"></script>
+  <script src="js/game.js?v=2"></script>
+</body>
+</html>

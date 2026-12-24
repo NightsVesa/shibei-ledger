@@ -6,6 +6,8 @@ import {
   AI_PROTOCOLS,
   CATEGORY_KINDS,
   FONT_PRESETS,
+  GAME_DUEL_MODES,
+  MULTIPLAYER_GAME_SLUGS,
   RECURRENCE_FREQUENCIES,
   SUBSCRIPTION_CYCLES,
   SUBSCRIPTION_STATUSES,
@@ -531,6 +533,52 @@ export type ExportQueryInput = z.infer<typeof exportQuerySchema>
 export type AiChannelCreateInput = z.infer<typeof aiChannelCreateSchema>
 export type AiChannelUpdateInput = z.infer<typeof aiChannelUpdateSchema>
 export type AiChannelTestInput = z.infer<typeof aiChannelTestSchema>
+
+//
+// 双人小游戏对战邀请与结算
+//
+
+const duelScore = z.number().int('分数必须是整数').min(0, '分数不能为负').max(10_000_000, '分数超出上限')
+
+export const gameDuelQuerySchema = z.object({
+  memberId: uuid.optional(),
+})
+
+export const gameDuelCreateSchema = z
+  .object({
+    gameSlug: z.enum(MULTIPLAYER_GAME_SLUGS),
+    mode: z.enum(GAME_DUEL_MODES).default('duel-seed'),
+    challengerMemberId: uuid,
+    opponentMemberId: uuid,
+    seed: z.number().int().min(1).max(2_147_483_646).optional(),
+  })
+  .refine((v) => v.challengerMemberId !== v.opponentMemberId, '对战双方必须是不同的记账成员')
+
+export const gameDuelActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('accept'),
+    memberId: uuid,
+  }),
+  z.object({
+    action: z.literal('decline'),
+    memberId: uuid,
+  }),
+  z.object({
+    action: z.literal('cancel'),
+    memberId: uuid,
+  }),
+  z.object({
+    action: z.literal('submit-score'),
+    memberId: uuid,
+    score: duelScore,
+    opponentScore: duelScore.optional(),
+    winner: z.enum(['challenger', 'opponent', 'draw']).optional(),
+  }),
+])
+
+export type GameDuelQueryInput = z.infer<typeof gameDuelQuerySchema>
+export type GameDuelCreateInput = z.infer<typeof gameDuelCreateSchema>
+export type GameDuelActionInput = z.infer<typeof gameDuelActionSchema>
 
 /** 为了在导出与预算接口里复用 */
 export { amountCents, dateKey, monthKey, uuid }

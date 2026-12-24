@@ -235,6 +235,30 @@
         this.bgmTimer = null;
       }
     },
+
+    pauseForBackground() {
+      this.stopBgm();
+      if (this.ctx && this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    },
+
+    resumeFromBackground() {
+      if (!this.unlocked) return;
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      if (this.bgmEnabled) this.startBgm();
+    },
+
+    dispose() {
+      this.stopBgm();
+      if (this.ctx && typeof this.ctx.close === 'function') {
+        this.ctx.close().catch(() => {});
+      }
+      this.ctx = null;
+      this.unlocked = false;
+    },
   };
 
   AudioEngine.init();

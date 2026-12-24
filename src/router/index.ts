@@ -4,8 +4,7 @@ import { isChunkLoadError, recoverFromChunkError } from '@/lib/chunk-recovery'
 import { localDb } from '@/lib/offline-db'
 import { offlineReady, syncOffline } from '@/lib/offline'
 import { useSessionStore } from '@/stores/session'
-import GamePlayView from '@/views/GamePlayView.vue'
-import GamesView from '@/views/GamesView.vue'
+import ArcadeView from '@/views/ArcadeView.vue'
 import LedgerView from '@/views/LedgerView.vue'
 import OverviewView from '@/views/OverviewView.vue'
 import SettingsView from '@/views/SettingsView.vue'
@@ -27,13 +26,13 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/games',
     name: 'games',
-    component: GamesView,
+    component: ArcadeView,
     meta: { public: true },
   },
   {
     path: '/games/:slug',
     name: 'game-play',
-    component: GamePlayView,
+    component: ArcadeView,
     meta: { public: true },
   },
   {

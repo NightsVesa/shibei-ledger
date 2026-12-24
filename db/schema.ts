@@ -25,6 +25,9 @@ import {
   AI_PROTOCOLS,
   CATEGORY_KINDS,
   FONT_PRESETS,
+  GAME_DUEL_MODES,
+  GAME_DUEL_STATUSES,
+  MULTIPLAYER_GAME_SLUGS,
   RECURRENCE_FREQUENCIES,
   SUBSCRIPTION_CYCLES,
   SUBSCRIPTION_STATUSES,
@@ -35,6 +38,9 @@ import {
   type AiProtocol,
   type CategoryKind,
   type FontPreset,
+  type GameDuelMode,
+  type GameDuelStatus,
+  type MultiplayerGameSlug,
   type RecurrenceFrequency,
   type SubscriptionCycle,
   type SubscriptionStatus,
@@ -49,6 +55,9 @@ export {
   AI_PROTOCOLS,
   CATEGORY_KINDS,
   FONT_PRESETS,
+  GAME_DUEL_MODES,
+  GAME_DUEL_STATUSES,
+  MULTIPLAYER_GAME_SLUGS,
   RECURRENCE_FREQUENCIES,
   SUBSCRIPTION_CYCLES,
   SUBSCRIPTION_STATUSES,
@@ -61,6 +70,9 @@ export type {
   AiProtocol,
   CategoryKind,
   FontPreset,
+  GameDuelMode,
+  GameDuelStatus,
+  MultiplayerGameSlug,
   RecurrenceFrequency,
   SubscriptionCycle,
   SubscriptionStatus,
@@ -477,6 +489,45 @@ export const subscriptions = pgTable(
   ],
 )
 
+//
+// 双人小游戏对战邀请与战绩
+//
+
+export const gameDuels = pgTable(
+  'game_duels',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    gameSlug: text('game_slug').notNull().$type<MultiplayerGameSlug>(),
+    mode: text('mode').notNull().default('duel-seed').$type<GameDuelMode>(),
+    status: text('status').notNull().default('pending').$type<GameDuelStatus>(),
+    seed: integer('seed').notNull(),
+    challengerMemberId: uuid('challenger_member_id')
+      .notNull()
+      .references(() => members.id, { onDelete: 'cascade' }),
+    opponentMemberId: uuid('opponent_member_id')
+      .notNull()
+      .references(() => members.id, { onDelete: 'cascade' }),
+    challengerScore: integer('challenger_score'),
+    opponentScore: integer('opponent_score'),
+    winnerMemberId: uuid('winner_member_id').references(() => members.id, { onDelete: 'set null' }),
+    isDraw: boolean('is_draw').notNull().default(false),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check('game_duels_slug_valid', sql`${t.gameSlug} in (${inList(MULTIPLAYER_GAME_SLUGS)})`),
+    check('game_duels_mode_valid', sql`${t.mode} in (${inList(GAME_DUEL_MODES)})`),
+    check('game_duels_status_valid', sql`${t.status} in (${inList(GAME_DUEL_STATUSES)})`),
+    check('game_duels_distinct_members', sql`${t.challengerMemberId} <> ${t.opponentMemberId}`),
+    check('game_duels_seed_positive', sql`${t.seed} > 0`),
+    index('game_duels_opponent_status_idx').on(t.opponentMemberId, t.status, t.createdAt),
+    index('game_duels_created_idx').on(t.createdAt.desc()),
+  ],
+)
+
 // 
 // 推导类型
 // 
@@ -499,6 +550,8 @@ export type AiChannel = typeof aiChannels.$inferSelect
 export type NewAiChannel = typeof aiChannels.$inferInsert
 export type Subscription = typeof subscriptions.$inferSelect
 export type NewSubscription = typeof subscriptions.$inferInsert
+export type GameDuel = typeof gameDuels.$inferSelect
+export type NewGameDuel = typeof gameDuels.$inferInsert
 
 /** 供 drizzle() 使用，启用 db.query.* 的类型推导 */
 export const schema = {
@@ -511,4 +564,5 @@ export const schema = {
   recurringRules,
   aiChannels,
   subscriptions,
+  gameDuels,
 }
