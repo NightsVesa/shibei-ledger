@@ -108,6 +108,14 @@
     rafId: null,
     lastTs: 0,
     nextShadowAt: 0,
+    contextLost: false,
+    active: false,
+    destroyed: false,
+    _onResize: null,
+    _onVisibility: null,
+    _onPageHide: null,
+    _onContextLost: null,
+    _onContextRestored: null,
 
     currentLevel: 1,
     highestUnlocked: 1,
@@ -154,6 +162,55 @@
     toastTimer: null,
     miniToastTimer: null,
 
+    _postBridge(type, payload) {
+      if (!window.frameElement) return;
+      try {
+        window.parent.postMessage({
+          source: 'shibei-minigame',
+          gameId: 'ebike-parking-jam',
+          type,
+          ...(payload ? { payload } : {}),
+        }, window.location.origin);
+      } catch (_) {}
+    },
+
+    _startLoop() {
+      if (this.rafId !== null || this.destroyed || this.contextLost || !this.active) return;
+      this.lastTs = performance.now();
+      this.rafId = requestAnimationFrame((ts) => this.loop(ts));
+    },
+
+    _stopLoop() {
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+    },
+
+    dispose() {
+      if (this.destroyed) return;
+      this.destroyed = true;
+      this.active = false;
+      this._stopLoop();
+      clearTimeout(this.toastTimer);
+      clearTimeout(this.miniToastTimer);
+      if (this._onResize) window.removeEventListener('resize', this._onResize);
+      if (this._onVisibility) document.removeEventListener('visibilitychange', this._onVisibility);
+      if (this._onPageHide) window.removeEventListener('pagehide', this._onPageHide);
+      if (this.canvas && this._onContextLost) {
+        this.canvas.removeEventListener('webglcontextlost', this._onContextLost);
+      }
+      if (this.canvas && this._onContextRestored) {
+        this.canvas.removeEventListener('webglcontextrestored', this._onContextRestored);
+      }
+      if (Audio && typeof Audio.dispose === 'function') Audio.dispose();
+      if (this.worldGroup) this._clearWorld();
+      if (this.renderer) {
+        this.renderer.dispose();
+        this.renderer = null;
+      }
+    },
+
     async init() {
       this.canvas = document.getElementById('game-canvas');
       this.fxLayer = document.getElementById('fx-layer');
@@ -167,65 +224,109 @@
       if (startedInHall) window.addEventListener('storage', onStorage);
 
       try {
-        const savedLvl = parseInt(localStorage.getItem('ebike_highest_lvl') || '1', 10);
-        if (!isNaN(savedLvl) && savedLvl >= 1) this.highestUnlocked = savedLvl;
-        const savedStars = JSON.parse(localStorage.getItem('ebike_level_stars') || '{}');
-        if (savedStars && typeof savedStars === 'object') this.levelStars = savedStars;
-      } catch (_) {}
+        try {
+          const savedLvl = parseInt(localStorage.getItem('ebike_highest_lvl') || '1', 10);
+          if (!isNaN(savedLvl) && savedLvl >= 1) this.highestUnlocked = savedLvl;
+          const savedStars = JSON.parse(localStorage.getItem('ebike_level_stars') || '{}');
+          if (savedStars && typeof savedStars === 'object') this.levelStars = savedStars;
+        } catch (_) {}
 
-      // 按已通关星级校准最高解锁关（清理旧版无锁时误点高关留下的虚假进度，同时 100% 保留真实通关存档）。
-      const maxCleared = Object.keys(this.levelStars).reduce((max, k) => {
-        const n = parseInt(k, 10);
-        return !isNaN(n) && Number(this.levelStars[k]) > 0 ? Math.max(max, n) : max;
-      }, 0);
-      this.highestUnlocked = Math.max(1, maxCleared + 1);
+        // 按已通关星级校准最高解锁关（清理旧版无锁时误点高关留下的虚假进度，同时 100% 保留真实通关存档）。
+        const maxCleared = Object.keys(this.levelStars).reduce((max, k) => {
+          const n = parseInt(k, 10);
+          return !isNaN(n) && Number(this.levelStars[k]) > 0 ? Math.max(max, n) : max;
+        }, 0);
+        this.highestUnlocked = Math.max(1, maxCleared + 1);
 
-      let resumeLevel = this.highestUnlocked;
-      try {
-        const savedCur = parseInt(localStorage.getItem('ebike_current_lvl') || '', 10);
-        if (!isNaN(savedCur) && savedCur >= 1 && savedCur <= this.highestUnlocked) {
-          resumeLevel = savedCur;
-        }
-      } catch (_) {}
+        let resumeLevel = this.highestUnlocked;
+        try {
+          const savedCur = parseInt(localStorage.getItem('ebike_current_lvl') || '', 10);
+          if (!isNaN(savedCur) && savedCur >= 1 && savedCur <= this.highestUnlocked) {
+            resumeLevel = savedCur;
+          }
+        } catch (_) {}
 
-      this._initThree();
-      if (preparing()) await yieldToHall();
-      this._updateAudioButtons();
-      this.startLevel(resumeLevel, false, false);
-      window.addEventListener('resize', () => this.handleResize());
+        this._initThree();
+        if (preparing()) await yieldToHall();
+        if (this.destroyed) return;
+        this._updateAudioButtons();
+        this.startLevel(resumeLevel, false, false);
 
-      if (preparing()) await this._prepareMaterials(preparing);
-      if (preparing()) {
-        // 只绘制一次完整场景。大厅不运行游戏循环、不写存档。
-        this.update(0);
-        this.renderer.render(this.scene, this.camera);
-        await new Promise(resolve => {
-          const observer = new MutationObserver(() => {
-            if (preparing()) return;
-            observer.disconnect();
-            resolve();
+        this._onResize = () => this.handleResize();
+        this._onVisibility = () => {
+          if (document.hidden) {
+            this._stopLoop();
+            if (Audio && typeof Audio.pauseForBackground === 'function') Audio.pauseForBackground();
+          } else if (this.active && !this.contextLost) {
+            if (Audio && typeof Audio.resumeFromBackground === 'function') Audio.resumeFromBackground();
+            this._startLoop();
+          }
+        };
+        this._onPageHide = () => this.dispose();
+        this._onContextLost = (event) => {
+          event.preventDefault();
+          this.contextLost = true;
+          this._stopLoop();
+        };
+        this._onContextRestored = () => {
+          this.contextLost = false;
+          if (!this.renderer || this.destroyed) return;
+          this.renderer.shadowMap.needsUpdate = true;
+          this.handleResize();
+          if (this.active && !document.hidden) {
+            this.update(0);
+            this.renderer.render(this.scene, this.camera);
+            this._startLoop();
+          }
+        };
+        window.addEventListener('resize', this._onResize);
+        document.addEventListener('visibilitychange', this._onVisibility);
+        window.addEventListener('pagehide', this._onPageHide);
+        this.canvas.addEventListener('webglcontextlost', this._onContextLost, false);
+        this.canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
+
+        if (preparing()) await this._prepareMaterials(preparing);
+        if (this.destroyed) return;
+        if (preparing()) {
+          // 只绘制一次完整场景。大厅不运行游戏循环、不写存档。
+          this.update(0);
+          this.renderer.render(this.scene, this.camera);
+          await new Promise(resolve => {
+            const observer = new MutationObserver(() => {
+              if (preparing()) return;
+              observer.disconnect();
+              resolve();
+            });
+            observer.observe(frame, { attributes: true, attributeFilter: ['data-preparing'] });
           });
-          observer.observe(frame, { attributes: true, attributeFilter: ['data-preparing'] });
-        });
-      }
-      window.removeEventListener('storage', onStorage);
-      if (startedInHall && (progressChanged || this.renderer.getContext().isContextLost())) {
-        window.location.reload();
-        return;
-      }
+        }
+        window.removeEventListener('storage', onStorage);
+        if (this.destroyed) return;
+        if (startedInHall && (progressChanged || this.contextLost || this.renderer.getContext().isContextLost())) {
+          window.location.reload();
+          return;
+        }
 
-      try {
-        localStorage.setItem('ebike_highest_lvl', String(this.highestUnlocked));
-        localStorage.setItem('ebike_current_lvl', String(this.currentLevel));
-      } catch (_) {}
-      this._bindUI();
-      this._bindInput();
-      this.lastTs = performance.now();
-      this.rafId = requestAnimationFrame((ts) => this.loop(ts));
-      if (frame) {
-        window.parent.postMessage({
-          source: 'shibei-minigame', gameId: 'ebike-parking-jam', type: 'ready',
-        }, window.location.origin);
+        try {
+          localStorage.setItem('ebike_highest_lvl', String(this.highestUnlocked));
+          localStorage.setItem('ebike_current_lvl', String(this.currentLevel));
+        } catch (_) {}
+        this._bindUI();
+        this._bindInput();
+        this.active = true;
+        // 切可见后先同步提交一帧真实画面再发出 ready，避免 preserveDrawingBuffer=false 下揭开遮罩闪白。
+        if (startedInHall) this.handleResize();
+        this.update(0);
+        this.renderer.shadowMap.needsUpdate = true;
+        this.renderer.render(this.scene, this.camera);
+        if (!document.hidden && !this.contextLost) {
+          this._startLoop();
+        }
+        this._postBridge('ready');
+      } catch (err) {
+        window.removeEventListener('storage', onStorage);
+        this._postBridge('error', { message: String((err && err.message) || err) });
+        throw err;
       }
     },
 
@@ -1680,6 +1781,10 @@
 
     /* ---------------- Main 3D Loop ---------------- */
     loop(ts) {
+      if (this.destroyed || this.contextLost || !this.active || document.hidden) {
+        this.rafId = null;
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (ts - this.lastTs) / 1000));
       this.lastTs = ts;
 
