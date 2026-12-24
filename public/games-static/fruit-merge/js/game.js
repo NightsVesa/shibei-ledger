@@ -140,11 +140,135 @@
     }, 1350);
   }
 
-  // ===== Fruit Drawing (Glossy Cute Vector) =====
-  function drawFruitBody(ctx, x, y, r, tier, scale, isGarbage) {
+  // ===== Fruit Drawing (Glossy Cute Vector + Per-Tier Peel Texture + Rotation) =====
+  function drawFruitTexture(ctx, r, tier) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 1, 0, Math.PI * 2);
+    ctx.clip();
+
+    if (tier === 1) {
+      // 草莓：金色草莓籽点
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.78)';
+      const seeds = [
+        [-0.45, -0.2], [0.46, -0.18], [-0.52, 0.25], [0.5, 0.28],
+        [-0.22, 0.56], [0.22, 0.56], [0, -0.58],
+      ];
+      for (const [sx, sy] of seeds) {
+        ctx.beginPath();
+        ctx.ellipse(sx * r, sy * r, r * 0.05, r * 0.08, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (tier === 2) {
+      // 葡萄：晶莹果粒反光泡
+      ctx.fillStyle = 'rgba(221, 214, 254, 0.26)';
+      const pods = [[-0.4, -0.35], [0.42, -0.32], [-0.45, 0.3], [0.44, 0.34], [0, 0.55]];
+      for (const [px, py] of pods) {
+        ctx.beginPath();
+        ctx.arc(px * r, py * r, r * 0.24, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (tier === 3 || tier === 4) {
+      // 蜜橘 / 柠檬：柑橘细腻气孔与微弧瓣纹
+      ctx.fillStyle = tier === 3 ? 'rgba(154, 52, 18, 0.16)' : 'rgba(161, 98, 7, 0.18)';
+      for (let i = 0; i < 9; i += 1) {
+        const ang = (Math.PI * 2 * i) / 9 + 0.3;
+        ctx.beginPath();
+        ctx.arc(Math.cos(ang) * r * 0.72, Math.sin(ang) * r * 0.72, r * 0.045, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (tier === 5) {
+      // 猕猴桃：嫩绿果心环 + 放射状黑色小籽
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.56, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(236, 252, 203, 0.38)';
+      ctx.fill();
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.65)';
+      for (let i = 0; i < 12; i += 1) {
+        const ang = (Math.PI * 2 * i) / 12;
+        ctx.beginPath();
+        ctx.ellipse(
+          Math.cos(ang) * r * 0.64,
+          Math.sin(ang) * r * 0.64,
+          r * 0.055,
+          r * 0.03,
+          ang,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
+    } else if (tier === 6) {
+      // 番茄：柔和纵瓣光泽
+      ctx.strokeStyle = 'rgba(255, 237, 213, 0.24)';
+      ctx.lineWidth = r * 0.08;
+      ctx.beginPath();
+      ctx.arc(-r * 0.25, 0, r * 0.72, -1.1, 1.1);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(r * 0.25, 0, r * 0.72, Math.PI - 1.1, Math.PI + 1.1);
+      ctx.stroke();
+    } else if (tier === 7) {
+      // 水蜜桃：顶部柔美桃心纹与粉晕
+      ctx.strokeStyle = 'rgba(190, 18, 60, 0.24)';
+      ctx.lineWidth = r * 0.07;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.95);
+      ctx.quadraticCurveTo(r * 0.14, -r * 0.58, 0, -r * 0.34);
+      ctx.stroke();
+    } else if (tier === 8) {
+      // 菠萝：经典斜格菱纹
+      ctx.strokeStyle = 'rgba(146, 64, 14, 0.26)';
+      ctx.lineWidth = Math.max(1.5, r * 0.045);
+      const step = r * 0.36;
+      for (let offset = -r * 2; offset <= r * 2; offset += step) {
+        ctx.beginPath();
+        ctx.moveTo(offset, -r);
+        ctx.lineTo(offset + r * 1.4, r);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(offset, -r);
+        ctx.lineTo(offset - r * 1.4, r);
+        ctx.stroke();
+      }
+    } else if (tier === 9) {
+      // 椰子：温暖木质纤维纹路与三颗椰眼
+      ctx.strokeStyle = 'rgba(255, 247, 237, 0.16)';
+      ctx.lineWidth = Math.max(1.5, r * 0.04);
+      for (let i = -2; i <= 2; i += 1) {
+        ctx.beginPath();
+        ctx.moveTo(i * r * 0.3, -r);
+        ctx.quadraticCurveTo(i * r * 0.38, 0, i * r * 0.26, r);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(67, 20, 7, 0.35)';
+      ctx.beginPath();
+      ctx.arc(-r * 0.14, -r * 0.58, r * 0.07, 0, Math.PI * 2);
+      ctx.arc(r * 0.14, -r * 0.58, r * 0.07, 0, Math.PI * 2);
+      ctx.arc(0, -r * 0.44, r * 0.075, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (tier === 10) {
+      // 金冠大西瓜：经典波浪深绿条纹
+      ctx.strokeStyle = 'rgba(13, 62, 26, 0.5)';
+      ctx.lineWidth = r * 0.12;
+      for (let i = -2; i <= 2; i += 1) {
+        ctx.beginPath();
+        ctx.moveTo(i * r * 0.36, -r);
+        ctx.quadraticCurveTo(i * r * 0.52, -r * 0.3, i * r * 0.34, 0);
+        ctx.quadraticCurveTo(i * r * 0.18, r * 0.35, i * r * 0.36, r);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function drawFruitBody(ctx, x, y, r, tier, scale, isGarbage, angle) {
     const f = FRUITS[Math.min(tier, FRUITS.length - 1)];
     ctx.save();
     ctx.translate(x, y);
+    if (angle) ctx.rotate(angle);
     ctx.scale(scale, scale);
 
     // Base radial gradient
@@ -158,26 +282,12 @@
     ctx.fillStyle = grad;
     ctx.fill();
 
-    ctx.lineWidth = Math.max(1.5, r * 0.065);
-    ctx.strokeStyle = isGarbage ? '#1e293b' : 'rgba(255,255,255,0.55)';
-    ctx.stroke();
+    // Per-fruit peel detail texture
+    drawFruitTexture(ctx, r, tier);
 
-    // Special watermelon stripes
-    if (tier === 10) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(0, 0, r - 1, 0, Math.PI * 2);
-      ctx.clip();
-      ctx.strokeStyle = 'rgba(13, 62, 26, 0.45)';
-      ctx.lineWidth = r * 0.12;
-      for (let i = -2; i <= 2; i += 1) {
-        ctx.beginPath();
-        ctx.moveTo(i * r * 0.36, -r);
-        ctx.quadraticCurveTo(i * r * 0.5, 0, i * r * 0.36, r);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
+    ctx.lineWidth = Math.max(1.5, r * 0.065);
+    ctx.strokeStyle = isGarbage ? '#1e293b' : 'rgba(255,255,255,0.58)';
+    ctx.stroke();
 
     // Specular gloss highlight
     ctx.beginPath();
@@ -185,20 +295,33 @@
     ctx.fillStyle = 'rgba(255,255,255,0.42)';
     ctx.fill();
 
-    // Little leaf or crown
+    // Little leaf, pineapple tuft, or watermelon gold crown
     if (f.crown) {
       ctx.fillStyle = '#fde047';
       ctx.strokeStyle = '#a16207';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(-r * 0.24, -r * 0.78);
-      ctx.lineTo(-r * 0.16, -r * 1.06);
+      ctx.moveTo(-r * 0.26, -r * 0.78);
+      ctx.lineTo(-r * 0.18, -r * 1.08);
       ctx.lineTo(0, -r * 0.9);
-      ctx.lineTo(r * 0.16, -r * 1.06);
-      ctx.lineTo(r * 0.24, -r * 0.78);
+      ctx.lineTo(r * 0.18, -r * 1.08);
+      ctx.lineTo(r * 0.26, -r * 0.78);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+    } else if (tier === 8) {
+      // 菠萝三叶皇冠叶簇
+      ctx.fillStyle = '#15803d';
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.22, -r * 0.84);
+      ctx.lineTo(-r * 0.28, -r * 1.12);
+      ctx.lineTo(-r * 0.06, -r * 0.96);
+      ctx.lineTo(0, -r * 1.18);
+      ctx.lineTo(r * 0.06, -r * 0.96);
+      ctx.lineTo(r * 0.28, -r * 1.12);
+      ctx.lineTo(r * 0.22, -r * 0.84);
+      ctx.closePath();
+      ctx.fill();
     } else if (r >= 14) {
       ctx.fillStyle = f.leaf;
       ctx.beginPath();
@@ -289,6 +412,7 @@
 
       this.balls = [];
       this.particles = [];
+      this.rings = [];
       this.popups = [];
       this.nextId = 1;
       this.score = 0;
@@ -423,6 +547,8 @@
         y: this.spawnY,
         vx: (this.rng() - 0.5) * 14,
         vy: 30,
+        angle: 0,
+        omega: (this.rng() - 0.5) * 1.2,
         r,
         age: 0,
         pop: 1.18,
@@ -449,6 +575,8 @@
         y: this.spawnY + 4,
         vx: (this.rng() - 0.5) * 90,
         vy: 140,
+        angle: 0,
+        omega: (this.rng() - 0.5) * 5,
         r,
         age: 0,
         pop: 1.35,
@@ -550,20 +678,25 @@
           b.vy *= 0.998;
           b.x += b.vx * subDt;
           b.y += b.vy * subDt;
+          b.angle = (b.angle || 0) + (b.omega || 0) * subDt;
+          b.omega = (b.omega || 0) * 0.992;
 
-          // Wall & floor collision
+          // Wall & floor collision + natural rolling spin
           if (b.x - b.r < 0) {
             b.x = b.r;
             b.vx = Math.abs(b.vx) * 0.35;
+            b.omega = -b.vy / Math.max(12, b.r) * 0.4;
           } else if (b.x + b.r > this.w) {
             b.x = this.w - b.r;
             b.vx = -Math.abs(b.vx) * 0.35;
+            b.omega = b.vy / Math.max(12, b.r) * 0.4;
           }
           if (b.y + b.r > this.h) {
             b.y = this.h - b.r;
             if (Math.abs(b.vy) < 28) b.vy = 0;
             else b.vy = -Math.abs(b.vy) * 0.24;
             b.vx *= 0.94;
+            b.omega = b.vx / Math.max(12, b.r);
           }
         }
 
@@ -615,7 +748,7 @@
               b.vx += impulse * nx * bRatio;
               b.vy += impulse * ny * bRatio;
 
-              // Tangential damping for stable piles
+              // Tangential damping & realistic rolling spin transfer
               const tx = -ny;
               const ty = nx;
               const vt = rvx * tx + rvy * ty;
@@ -624,6 +757,8 @@
               a.vy += friction * ty * aRatio;
               b.vx -= friction * tx * bRatio;
               b.vy -= friction * ty * bRatio;
+              a.omega = (a.omega || 0) - (vt / Math.max(14, a.r)) * 0.06;
+              b.omega = (b.omega || 0) + (vt / Math.max(14, b.r)) * 0.06;
             }
           }
         }
@@ -650,11 +785,22 @@
                 y: clampedY,
                 vx: (a.vx + b.vx) * 0.25,
                 vy: Math.min(-45, (a.vy + b.vy) * 0.25 - 35),
+                angle: ((a.angle || 0) + (b.angle || 0)) * 0.5,
+                omega: ((a.omega || 0) + (b.omega || 0)) * 0.3,
                 r,
                 age: 0.35,
                 pop: 1.32,
                 garbage: false,
                 merged: false,
+              });
+              this.rings.push({
+                x: clampedX,
+                y: clampedY,
+                r: r * 0.65,
+                maxR: r * 2.05,
+                color: FRUITS[nextTier].color,
+                life: 0.34,
+                maxLife: 0.34,
               });
               const gain = FRUITS[nextTier].score + comboBonus;
               this.score += gain;
@@ -696,6 +842,16 @@
         if (b.pop > 1) {
           b.pop = Math.max(1, b.pop - dt * 2.8);
         }
+      }
+
+      for (let i = this.rings.length - 1; i >= 0; i -= 1) {
+        const rg = this.rings[i];
+        rg.life -= dt;
+        if (rg.life <= 0) {
+          this.rings.splice(i, 1);
+          continue;
+        }
+        rg.r += (rg.maxR - rg.r) * Math.min(1, dt * 11);
       }
 
       for (let i = this.particles.length - 1; i >= 0; i -= 1) {
@@ -798,9 +954,21 @@
         drawFruitBody(ctx, ax, this.spawnY, r, this.currentTier, 1, false);
       }
 
-      // Draw all fruits
+      // Draw merge shockwave rings
+      for (const rg of this.rings) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, rg.life / rg.maxLife) * 0.65;
+        ctx.strokeStyle = rg.color;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(rg.x, rg.y, rg.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Draw all fruits with natural rolling rotation
       for (const b of this.balls) {
-        drawFruitBody(ctx, b.x, b.y, b.r, b.tier, b.pop, b.garbage);
+        drawFruitBody(ctx, b.x, b.y, b.r, b.tier, b.pop, b.garbage, b.angle || 0);
       }
 
       // Draw particles
