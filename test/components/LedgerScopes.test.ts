@@ -95,14 +95,14 @@ test('概览展示汇总、归属和预算，点成员时只显示其账户净�
   expect(queries.summary).toHaveBeenLastCalledWith(month, 5, 'shared')
 })
 
-test('流水和摘要同步按视角刷新，筛选后不重复打印归属', async () => {
+test('流水按视角刷新且不发冗余摘要请求，筛选后不重复打印归属', async () => {
   wrapper = mount(LedgerView)
   await flushPromises()
   expect(wrapper.text()).toContain('小贝 · 现金 · 午饭')
   await wrapper.findAll('[role="radio"]')[1]!.trigger('click')
   await flushPromises()
   expect(queries.transactions).toHaveBeenLastCalledWith({ month, limit: 500, owner: '0' })
-  expect(queries.summary).toHaveBeenLastCalledWith(month, 0, '0')
+  expect(queries.summary).not.toHaveBeenCalled()
   expect(wrapper.text()).not.toContain('小贝 · 现金')
   expect(wrapper.text()).toContain('现金 · 午饭')
 })
