@@ -6,8 +6,14 @@ import AppNav from '@/components/AppNav.vue'
 import RefundSheet from '@/components/RefundSheet.vue'
 import TxnSheet from '@/components/TxnSheet.vue'
 import OfflineStatus from '@/components/OfflineStatus.vue'
+import { useRefundSheet } from '@/composables/useTxnSheet'
 
 const route = useRoute()
+const refundSheet = useRefundSheet()
+const refundSheetMounted = ref(refundSheet.open.value)
+watch(refundSheet.open, (isOpen) => {
+  if (isOpen) refundSheetMounted.value = true
+})
 const pageOffset = ref(24)
 const pages = ['overview', 'ledger', 'stats', 'settings']
 watch(() => route.name, (next, previous) => {
@@ -51,8 +57,8 @@ function restorePage(element: Element): void {
     </main>
     <AppNav />
 
-    <!-- 记账面板与退款面板常驻，切页时保留输入。 -->
+    <!-- 记账面板常驻保留输入，退款面板按需挂载减少初始节点开销。 -->
     <TxnSheet />
-    <RefundSheet />
+    <RefundSheet v-if="refundSheetMounted" />
   </div>
 </template>

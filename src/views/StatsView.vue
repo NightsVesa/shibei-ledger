@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import type { StatsResponse } from '@shared/contracts'
 import { useResource } from '@/composables/useResource'
+import { useActiveGuard } from '@/composables/useActiveGuard'
 import { useLedgerStore } from '@/stores/ledger'
 import { monthPeriodLabel, receiptCode, toMonthKey } from '@/lib/date'
 import type { StatsSide } from '@/lib/statistics'
@@ -48,8 +49,10 @@ const stats = computed<StatsResponse | null>(() =>
 const trendReady = computed(() => page.data.value?.months === trendMonths.value)
 const code = computed(() => receiptCode(month.value))
 
-watch([month, trendMonths, () => ledger.currentScope], () => void page.load(), { immediate: true })
-watch(() => ledger.revision, () => void page.load())
+const { runWhenActive } = useActiveGuard()
+
+watch([month, trendMonths, () => ledger.currentScope], () => runWhenActive(() => { void page.load() }), { immediate: true })
+watch(() => ledger.revision, () => runWhenActive(() => { void page.load() }))
 
 </script>
 

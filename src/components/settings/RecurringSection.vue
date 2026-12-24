@@ -7,6 +7,7 @@ import { ApiError } from '@/lib/api'
 import RecurringSheet from '@/components/RecurringSheet.vue'
 import { Button } from '@/components/ui/button'
 import { useResource } from '@/composables/useResource'
+import { useActiveGuard } from '@/composables/useActiveGuard'
 import { shortDateKey } from '@/lib/date'
 import { formatYuan } from '@/lib/money'
 import { queries } from '@/lib/queries'
@@ -19,13 +20,15 @@ const ledger = useLedgerStore()
 const page = useResource(() => queries.recurringRules())
 
 const sheetOpen = ref(false)
+const sheetMounted = ref(false)
 const editing = ref<RecurringRuleDto | null>(null)
 /** 当前启停请求的规则 ID，用于阻止重复提交。 */
 const toggling = ref<string | null>(null)
+const { runWhenActive } = useActiveGuard()
 
 watch(
   () => ledger.revision,
-  () => void page.load(),
+  () => runWhenActive(() => { void page.load() }),
   { immediate: true },
 )
 
@@ -33,6 +36,7 @@ const rules = computed(() => page.data.value?.rules ?? [])
 
 function open(rule: RecurringRuleDto | null): void {
   editing.value = rule
+  sheetMounted.value = true
   sheetOpen.value = true
 }
 
@@ -137,6 +141,6 @@ async function toggle(rule: RecurringRuleDto): Promise<void> {
       暂无规则
     </p>
 
-    <RecurringSheet v-model:open="sheetOpen" :rule="editing" @saved="afterChange" @deleted="afterChange" />
+    <RecurringSheet v-if="sheetMounted" v-model:open="sheetOpen" :rule="editing" @saved="afterChange" @deleted="afterChange" />
   </div>
 </template>

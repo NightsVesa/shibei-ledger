@@ -164,7 +164,8 @@ function dedupeGet<T>(key: string, loader: () => Promise<T>): Promise<T> {
 export const queries = {
   session: () => api.get<{ authenticated: boolean }>('/api/auth/session'),
 
-  members: () => localQueries.members().then((local) => local ?? api.get<MembersResponse>('/api/members')),
+  members: () =>
+    dedupeGet('members', () => localQueries.members().then((local) => local ?? api.get<MembersResponse>('/api/members'))),
   themeCatalog: (refresh = false) =>
     api.get<ThemeCatalogResponse>(refresh ? '/api/themes/catalog?refresh=1' : '/api/themes/catalog'),
   createMember: async (input: { name: string }) => {
@@ -223,7 +224,7 @@ export const queries = {
 
   deleteBudget: (id: string) => api.delete<{ ok: true }>(`/api/budgets/${id}`),
 
-  recurringRules: () => api.get<RecurringRulesResponse>('/api/recurring'),
+  recurringRules: () => dedupeGet('recurring', () => api.get<RecurringRulesResponse>('/api/recurring')),
 
   createRecurringRule: (input: RecurringInput) =>
     api.post<{ rule: RecurringRuleDto }>('/api/recurring', clean(input)),
@@ -284,9 +285,11 @@ export const queries = {
     return localQueries.transactions(params).then((local) => local ?? api.get<TransactionListResponse>(`/api/transactions?${search.toString()}`))
   },
 
-  accounts: () => localQueries.accounts().then((local) => local ?? api.get<AccountsResponse>('/api/accounts')),
+  accounts: () =>
+    dedupeGet('accounts', () => localQueries.accounts().then((local) => local ?? api.get<AccountsResponse>('/api/accounts'))),
 
-  categories: () => localQueries.categories().then((local) => local ?? api.get<CategoriesResponse>('/api/categories')),
+  categories: () =>
+    dedupeGet('categories', () => localQueries.categories().then((local) => local ?? api.get<CategoriesResponse>('/api/categories'))),
 
   createTransaction: (input: TransactionInput) =>
     queueTransaction('POST', input),
@@ -366,7 +369,7 @@ export const queries = {
     return res
   },
 
-  aiChannels: () => api.get<AiChannelsResponse>('/api/ai-channels'),
+  aiChannels: () => dedupeGet('ai-channels', () => api.get<AiChannelsResponse>('/api/ai-channels')),
 
   createAiChannel: (input: AiChannelInput) =>
     api.post<{ channel: AiChannelDto }>('/api/ai-channels', clean(input)),

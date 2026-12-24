@@ -13,6 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { openRefundSheetByTransactionId, openTxnSheetForEdit } from '@/composables/useTxnSheet'
 import type { DayRefundDto } from '@shared/contracts'
 import { useResource } from '@/composables/useResource'
+import { useActiveGuard } from '@/composables/useActiveGuard'
 import { monthPeriodLabel, monthShortName, toDateKey, toMonthKey } from '@/lib/date'
 import { computeStreaks } from '@/lib/streak'
 import { queries } from '@/lib/queries'
@@ -116,8 +117,10 @@ function scrollToDay(date: string): void {
   document.getElementById(`day-${date}`)?.scrollIntoView({ behavior, block: 'start' })
 }
 
+const { runWhenActive } = useActiveGuard()
+
 function reload(): void {
-  void page.load()
+  runWhenActive(() => { void page.load() })
 }
 
 /** 切换月份时恢复默认加载条数。 */

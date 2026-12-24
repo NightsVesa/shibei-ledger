@@ -14,7 +14,13 @@ const ledger = useLedgerStore()
 const page = useSubscriptions(() => 'all')
 
 const sheetOpen = ref(false)
+const sheetMounted = ref(false)
 const summary = computed(() => page.summary.value)
+
+function openCreate(): void {
+  sheetMounted.value = true
+  sheetOpen.value = true
+}
 
 function afterChange(): void {
   ledger.touch()
@@ -34,7 +40,7 @@ function openSubscriptions(): void {
         <button
           type="button"
           class="-my-2 flex min-h-6 items-center gap-1 py-2 text-[0.75rem] text-ink-soft"
-          @click="sheetOpen = true"
+          @click="openCreate"
         >
           <Plus :size="13" :stroke-width="2" aria-hidden="true" />
           添加
@@ -84,6 +90,7 @@ function openSubscriptions(): void {
     </div>
 
     <SubscriptionSheet
+      v-if="sheetMounted"
       v-model:open="sheetOpen"
       :subscription="null"
       @saved="afterChange"

@@ -8,9 +8,11 @@ import type { MemberDto } from '@shared/contracts'
 
 const ledger = useLedgerStore()
 const open = ref(false)
+const sheetMounted = ref(false)
 const selected = ref<MemberDto | null>(null)
 function edit(member: MemberDto | null) {
   selected.value = member
+  sheetMounted.value = true
   open.value = true
 }
 </script>
@@ -45,6 +47,6 @@ function edit(member: MemberDto | null) {
       <p class="mt-2 break-words">在请求体中添加 defaultMember，值填本机成员的昵称或 ID。账户和分类的共同设置优先生效。</p>
       <p class="mt-1">固定记为共同开销时，添加 <code>"owner": "shared"</code>，或设置请求头 <code>X-Shibei-Owner: shared</code>。</p>
     </details>
-    <MemberSheet v-model:open="open" :member="selected" />
+    <MemberSheet v-if="sheetMounted" v-model:open="open" :member="selected" />
   </section>
 </template>

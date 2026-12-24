@@ -1,6 +1,7 @@
 import { computed, getCurrentScope, onScopeDispose, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import type { BudgetDto, BudgetsResponse } from '@shared/contracts'
 import { useResource } from '@/composables/useResource'
+import { useActiveGuard } from '@/composables/useActiveGuard'
 import { queries } from '@/lib/queries'
 import { writeCache } from '@/lib/resource-cache'
 import { useLedgerStore } from '@/stores/ledger'
@@ -23,8 +24,9 @@ export function useBudgets(source: MaybeRefOrGetter<string>) {
     ? page.data.value.result : null)
   let disposed = false
   if (getCurrentScope()) onScopeDispose(() => { disposed = true })
+  const { runWhenActive } = useActiveGuard()
 
-  watch([month, () => ledger.revision], () => void page.load(), { immediate: true })
+  watch([month, () => ledger.revision], () => runWhenActive(() => { void page.load() }), { immediate: true })
 
   function update(change: (result: BudgetsResponse) => BudgetsResponse): void {
     const snapshot = page.data.value

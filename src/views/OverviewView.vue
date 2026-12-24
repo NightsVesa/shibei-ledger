@@ -21,6 +21,7 @@ import { openTxnSheetForEdit } from '@/composables/useTxnSheet'
 import type { SummaryResponse } from '@shared/contracts'
 import { readCache } from '@/lib/resource-cache'
 import { useResource } from '@/composables/useResource'
+import { useActiveGuard } from '@/composables/useActiveGuard'
 import { receiptCode, toMonthKey } from '@/lib/date'
 import { formatYuan, formatYuanWithSymbol } from '@/lib/money'
 import { queries } from '@/lib/queries'
@@ -107,8 +108,10 @@ const footLines = computed(() => {
   return lines
 })
 
+const { runWhenActive } = useActiveGuard()
+
 function reload(): void {
-  void page.load()
+  runWhenActive(() => { void page.load() })
 }
 
 watch([month, () => ledger.currentScope, () => ledger.revision], reload, { immediate: true })

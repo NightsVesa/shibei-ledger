@@ -14,6 +14,7 @@ import type { AiChannelDto } from '@shared/contracts'
 const page = useResource(() => queries.aiChannels())
 
 const sheetOpen = ref(false)
+const sheetMounted = ref(false)
 const editing = ref<AiChannelDto | null>(null)
 const switchingId = ref<string | null>(null)
 
@@ -26,6 +27,7 @@ const hasActiveChannel = computed(() => channels.value.some((c) => c.isActive))
 
 function open(channel: AiChannelDto | null): void {
   editing.value = channel
+  sheetMounted.value = true
   sheetOpen.value = true
 }
 
@@ -118,6 +120,7 @@ async function activate(channel: AiChannelDto): Promise<void> {
     </p>
 
     <AiChannelSheet
+      v-if="sheetMounted"
       v-model:open="sheetOpen"
       :channel="editing"
       :has-active-channel="hasActiveChannel"

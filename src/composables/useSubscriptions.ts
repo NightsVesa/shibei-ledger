@@ -3,6 +3,7 @@ import { computed, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import type { SubscriptionDto, SubscriptionsResponse } from '@shared/contracts'
 import type { LedgerScope } from '@shared/domain'
 import { useResource } from '@/composables/useResource'
+import { useActiveGuard } from '@/composables/useActiveGuard'
 import { queries } from '@/lib/queries'
 import { useLedgerStore } from '@/stores/ledger'
 
@@ -55,7 +56,9 @@ export function useSubscriptions(source?: MaybeRefOrGetter<LedgerScope>) {
     items.value.filter((item) => item.isUpcoming),
   )
 
-  watch([scope, () => ledger.revision], () => void page.load(), { immediate: true })
+  const { runWhenActive } = useActiveGuard()
+
+  watch([scope, () => ledger.revision], () => runWhenActive(() => { void page.load() }), { immediate: true })
 
   return { ...page, scope, view, items, summary, upcoming }
 }
