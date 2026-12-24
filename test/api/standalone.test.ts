@@ -187,6 +187,55 @@ describe('独立 Node 生产服务', () => {
     expect(parseCookies('a=%E0%A4%A; b=ok')).toEqual({ a: '%E0%A4%A', b: 'ok' })
   })
 
+  test('静态资源支持 ETag 304 条件缓存与 Brotli/Gzip 压缩', async () => {
+    const bigFile = path.join(distDir, 'assets', 'bundle-big.js')
+    writeFileSync(bigFile, 'export const ledger = ' + JSON.stringify('拾贝记账'.repeat(600)) + ';')
+
+    const handler = createStandaloneHandler({ distDir })
+    const run = async (headers: Record<string, string> = {}) => {
+      const stream = Readable.from([]) as unknown as IncomingMessage
+      stream.method = 'GET'
+      stream.url = '/assets/bundle-big.js'
+      stream.headers = headers
+      const resHeaders: Record<string, string> = {}
+      const chunks: Buffer[] = []
+      const resObj = {
+        statusCode: 200,
+        headersSent: false,
+        writableEnded: false,
+        setHeader(name: string, value: unknown) {
+          resHeaders[name.toLowerCase()] = String(value)
+        },
+        end(chunk?: string | Buffer) {
+          if (chunk !== undefined) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+          resObj.headersSent = true
+          resObj.writableEnded = true
+        },
+      }
+      await handler(stream, resObj as unknown as ServerResponse)
+      return { status: resObj.statusCode, headers: resHeaders, body: Buffer.concat(chunks) }
+    }
+
+    const raw = await run()
+    expect(raw.status).toBe(200)
+    expect(raw.headers.etag).toMatch(/^W\/"/)
+    expect(raw.headers.vary).toBe('Accept-Encoding')
+
+    const notModified = await run({ 'if-none-match': raw.headers.etag! })
+    expect(notModified.status).toBe(304)
+    expect(notModified.body.length).toBe(0)
+
+    const br = await run({ 'accept-encoding': 'gzip, br' })
+    expect(br.status).toBe(200)
+    expect(br.headers['content-encoding']).toBe('br')
+    expect(br.body.length).toBeLessThan(raw.body.length / 5)
+
+    const gz = await run({ 'accept-encoding': 'gzip' })
+    expect(gz.status).toBe(200)
+    expect(gz.headers['content-encoding']).toBe('gzip')
+    expect(gz.body.length).toBeLessThan(raw.body.length / 5)
+  })
+
   test('render.yaml 包含新加坡免费节点、构建与健康检查配置', () => {
     const yaml = readFileSync(path.join(process.cwd(), 'render.yaml'), 'utf8')
     expect(yaml).toContain('region: singapore')

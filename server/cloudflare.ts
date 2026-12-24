@@ -6,6 +6,8 @@ import type { ApiRequest, ApiResponse } from './_lib/http.ts'
 import apiHandler from './router.ts'
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024
+const textEncoder = new TextEncoder()
+const textDecoder = new TextDecoder()
 
 const CSP_POLICY =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
@@ -66,13 +68,13 @@ export function syncWorkerEnv(env: CloudflareEnv): void {
   const prevDbUrl = process.env.DATABASE_URL
 
   for (const [key, value] of Object.entries(env)) {
-    if (typeof value === 'string') {
+    if (typeof value === 'string' && process.env[key] !== value) {
       process.env[key] = value
     }
   }
 
-  process.env.NODE_ENV ||= 'production'
-  process.env.TRUST_FORWARDED_FOR ||= 'true'
+  if (!process.env.NODE_ENV) process.env.NODE_ENV = 'production'
+  if (!process.env.TRUST_FORWARDED_FOR) process.env.TRUST_FORWARDED_FOR = 'true'
 
   if (prevDbUrl !== process.env.DATABASE_URL) {
     resetDbClients()
@@ -115,7 +117,7 @@ async function readWorkerBody(
   }
   if (raw.byteLength === 0) return { ok: true, body: undefined }
 
-  const text = new TextDecoder().decode(raw)
+  const text = textDecoder.decode(raw)
   const contentType = request.headers.get('content-type') ?? ''
   if (contentType.includes('application/json')) {
     try {
@@ -152,16 +154,15 @@ function createResponseCollector(): {
 } {
   const responseHeaders = new Headers()
   const chunks: Uint8Array[] = []
-  const encoder = new TextEncoder()
 
   const appendChunk = (chunk: unknown) => {
     if (chunk === undefined || chunk === null) return
     if (chunk instanceof Uint8Array) {
       chunks.push(chunk)
     } else if (typeof chunk === 'string') {
-      chunks.push(encoder.encode(chunk))
+      chunks.push(textEncoder.encode(chunk))
     } else {
-      chunks.push(encoder.encode(String(chunk)))
+      chunks.push(textEncoder.encode(String(chunk)))
     }
   }
 
@@ -223,6 +224,16 @@ function createResponseCollector(): {
       const status = resObj.statusCode
       if (status === 204 || status === 304) {
         return new Response(null, { status, headers: responseHeaders })
+      }
+
+      if (chunks.length === 0) {
+        return new Response(null, { status, headers: responseHeaders })
+      }
+      if (chunks.length === 1) {
+        return new Response(chunks[0] as unknown as ConstructorParameters<typeof Response>[0], {
+          status,
+          headers: responseHeaders,
+        })
       }
 
       const total = chunks.reduce((sum, part) => sum + part.byteLength, 0)

@@ -1,13 +1,29 @@
-/** 独立 Node.js 生产服务：托管 dist 静态资源并将 /api 交给共享路由。 */
+/** 独立 Node.js 生产服务：托管 dist 静态资源（内存缓存 + ETag + Br/Gzip 压缩）并将 /api 交给共享路由。 */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib'
 import apiHandler from './router.ts'
 import type { ApiRequest, ApiResponse } from './_lib/http.ts'
 
 /** 与 Vercel 平台一致的请求体大小保护上限。 */
 const MAX_BODY_BYTES = 4 * 1024 * 1024
+const COMPRESS_MIN_BYTES = 1024
+const MAX_CACHED_FILE_BYTES = 4 * 1024 * 1024
+const MAX_STATIC_CACHE_BYTES = 32 * 1024 * 1024
+const MAX_STATIC_CACHE_ENTRIES = 128
+
+const COMPRESSIBLE_EXTENSIONS = new Set([
+  '.css',
+  '.html',
+  '.js',
+  '.json',
+  '.mjs',
+  '.svg',
+  '.txt',
+  '.webmanifest',
+])
 
 const MIME_TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
@@ -152,30 +168,91 @@ function sendJsonError(res: ServerResponse, status: number, error: string, code:
   res.end(payload)
 }
 
-function sendStaticFile(
-  res: ServerResponse,
-  filePath: string,
-  pathname: string,
-  headOnly: boolean,
-): void {
-  const ext = path.extname(filePath).toLowerCase()
-  const content = readFileSync(filePath)
-  res.statusCode = 200
-  res.setHeader('content-type', MIME_TYPES[ext] ?? 'application/octet-stream')
-  res.setHeader('cache-control', cacheControlFor(pathname, ext))
-  res.setHeader('content-length', content.length)
-  if (headOnly) res.end()
-  else res.end(content)
+interface CachedStaticAsset {
+  raw: Buffer
+  gzip: Buffer | null
+  br: Buffer | null
+  etag: string
+  contentType: string
+  cacheControl: string
+  compressible: boolean
+  totalBytes: number
 }
 
-function resolveStaticPath(distRoot: string, pathname: string): string | null {
+function acceptsEncoding(header: string | string[] | undefined, encoding: 'br' | 'gzip'): boolean {
+  if (!header) return false
+  const value = Array.isArray(header) ? header.join(',') : header
+  return value.toLowerCase().includes(encoding)
+}
+
+function sendCachedAsset(
+  req: IncomingMessage,
+  res: ServerResponse,
+  asset: CachedStaticAsset,
+  headOnly: boolean,
+): void {
+  res.setHeader('etag', asset.etag)
+  res.setHeader('cache-control', asset.cacheControl)
+  if (asset.compressible) res.setHeader('vary', 'Accept-Encoding')
+
+  const ifNoneMatch = req.headers['if-none-match']
+  if (typeof ifNoneMatch === 'string' && ifNoneMatch.trim() === asset.etag) {
+    res.statusCode = 304
+    res.end()
+    return
+  }
+
+  let body = asset.raw
+  const ae = req.headers['accept-encoding']
+  if (asset.br && acceptsEncoding(ae, 'br')) {
+    body = asset.br
+    res.setHeader('content-encoding', 'br')
+  } else if (asset.gzip && acceptsEncoding(ae, 'gzip')) {
+    body = asset.gzip
+    res.setHeader('content-encoding', 'gzip')
+  }
+
+  res.statusCode = 200
+  res.setHeader('content-type', asset.contentType)
+  res.setHeader('content-length', body.length)
+  if (headOnly) res.end()
+  else res.end(body)
+}
+
+function buildStaticAsset(filePath: string, pathname: string, mtimeMs: number): CachedStaticAsset {
+  const ext = path.extname(filePath).toLowerCase()
+  const raw = readFileSync(filePath)
+  const compressible = COMPRESSIBLE_EXTENSIONS.has(ext) && raw.length >= COMPRESS_MIN_BYTES
+  let gzip: Buffer | null = null
+  let br: Buffer | null = null
+  if (compressible) {
+    const gz = gzipSync(raw, { level: 6 })
+    if (gz.length < raw.length) gzip = gz
+    const brotli = brotliCompressSync(raw, {
+      params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 },
+    })
+    if (brotli.length < raw.length) br = brotli
+  }
+  return {
+    raw,
+    gzip,
+    br,
+    etag: `W/"${raw.length.toString(16)}-${Math.trunc(mtimeMs).toString(16)}"`,
+    contentType: MIME_TYPES[ext] ?? 'application/octet-stream',
+    cacheControl: cacheControlFor(pathname, ext),
+    compressible,
+    totalBytes: raw.length + (gzip?.length ?? 0) + (br?.length ?? 0),
+  }
+}
+
+function resolveStaticPath(distRoot: string, pathname: string): { filePath: string; mtimeMs: number; size: number } | null {
   const relative = pathname.replace(/^\/+/, '')
   if (relative === '_headers' || relative === '_redirects') return null
   const candidate = path.resolve(distRoot, relative)
   if (candidate !== distRoot && !candidate.startsWith(distRoot + path.sep)) return null
-  if (!existsSync(candidate)) return null
   try {
-    return statSync(candidate).isFile() ? candidate : null
+    const stat = statSync(candidate)
+    return stat.isFile() ? { filePath: candidate, mtimeMs: stat.mtimeMs, size: stat.size } : null
   } catch {
     return null
   }
@@ -189,10 +266,45 @@ export interface StandaloneOptions {
 export function createStandaloneHandler(options: StandaloneOptions = {}) {
   const distRoot = path.resolve(options.distDir ?? path.resolve(process.cwd(), 'dist'))
   const handleApi = options.api ?? apiHandler
+  const staticCache = new Map<string, CachedStaticAsset>()
+  const missingCache = new Set<string>()
+  let cachedBytes = 0
+
+  function loadStaticAsset(normalized: string): CachedStaticAsset | null {
+    const hit = staticCache.get(normalized)
+    if (hit) return hit
+    if (missingCache.has(normalized)) return null
+
+    const resolved = resolveStaticPath(distRoot, normalized)
+    if (!resolved) {
+      if (missingCache.size < 256) missingCache.add(normalized)
+      return null
+    }
+
+    const asset = buildStaticAsset(resolved.filePath, normalized, resolved.mtimeMs)
+    if (resolved.size <= MAX_CACHED_FILE_BYTES) {
+      while (
+        staticCache.size > 0 &&
+        (staticCache.size >= MAX_STATIC_CACHE_ENTRIES || cachedBytes + asset.totalBytes > MAX_STATIC_CACHE_BYTES)
+      ) {
+        const oldestKey = staticCache.keys().next().value
+        if (oldestKey === undefined) break
+        const oldest = staticCache.get(oldestKey)
+        staticCache.delete(oldestKey)
+        if (oldest) cachedBytes -= oldest.totalBytes
+      }
+      if (cachedBytes + asset.totalBytes <= MAX_STATIC_CACHE_BYTES) {
+        staticCache.set(normalized, asset)
+        cachedBytes += asset.totalBytes
+      }
+    }
+    return asset
+  }
 
   return async function standaloneHandler(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const rawUrl = req.url ?? '/'
-    const rawPathname = rawUrl.split('?')[0] ?? '/'
+    const qIdx = rawUrl.indexOf('?')
+    const rawPathname = qIdx < 0 ? rawUrl : rawUrl.slice(0, qIdx)
     setSecurityHeaders(res, rawPathname)
 
     if (rawPathname === '/api' || rawPathname.startsWith('/api/')) {
@@ -224,7 +336,7 @@ export function createStandaloneHandler(options: StandaloneOptions = {}) {
 
     let pathname: string
     try {
-      pathname = decodeURIComponent(rawPathname)
+      pathname = rawPathname.includes('%') ? decodeURIComponent(rawPathname) : rawPathname
     } catch {
       res.statusCode = 400
       res.end('Bad Request')
@@ -239,9 +351,9 @@ export function createStandaloneHandler(options: StandaloneOptions = {}) {
 
     const headOnly = method === 'HEAD'
     const normalized = pathname === '/' ? '/index.html' : pathname
-    const filePath = resolveStaticPath(distRoot, normalized)
-    if (filePath) {
-      sendStaticFile(res, filePath, normalized, headOnly)
+    const asset = loadStaticAsset(normalized)
+    if (asset) {
+      sendCachedAsset(req, res, asset, headOnly)
       return
     }
 
@@ -258,15 +370,15 @@ export function createStandaloneHandler(options: StandaloneOptions = {}) {
       return
     }
 
-    const indexPath = resolveStaticPath(distRoot, '/index.html')
-    if (!indexPath) {
+    const indexAsset = loadStaticAsset('/index.html')
+    if (!indexAsset) {
       res.statusCode = 503
       res.setHeader('content-type', 'text/plain; charset=utf-8')
       res.end(headOnly ? undefined : 'Frontend bundle not found. Run npm run build first.')
       return
     }
 
-    sendStaticFile(res, indexPath, '/index.html', headOnly)
+    sendCachedAsset(req, res, indexAsset, headOnly)
   }
 }
 
