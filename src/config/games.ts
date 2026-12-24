@@ -94,7 +94,7 @@ export const MINIGAMES: readonly MinigameConfig[] = [
     aspectRatio: '9/16',
     status: 'available',
     controlsHint: '点车出库 · 3 辆同色自动消除发车 · 底部 4 颗道具支持洗牌、挪出、撤回与扩位',
-    version: 'v13',
+    version: 'v14',
     modes: ['solo'],
     supportsMultiplayer: false,
     themeColor: '#9ee095',

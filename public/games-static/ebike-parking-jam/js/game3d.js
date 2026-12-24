@@ -32,13 +32,44 @@
   function disposeModel(root) {
     const resources = new Set();
     root.traverse((obj) => {
-      if (obj.userData.sharedScooterPart) return;
-      if (obj.isMesh) resources.add(obj.geometry);
+      if (obj.userData.sharedScooterPart || obj.userData.sharedResource) return;
+      if (obj.isMesh && obj.geometry && !(obj.geometry.userData && obj.geometry.userData.shared)) {
+        resources.add(obj.geometry);
+      }
       if (obj.material) {
-        for (const mat of [].concat(obj.material)) resources.add(mat);
+        for (const mat of [].concat(obj.material)) {
+          if (mat && !(mat.userData && mat.userData.shared)) resources.add(mat);
+        }
       }
     });
     resources.forEach((resource) => resource.dispose());
+  }
+
+  function mergeFlatQuads(quads) {
+    const pos = [];
+    const normals = [];
+    const indices = [];
+    let base = 0;
+    for (let i = 0; i < quads.length; i++) {
+      const q = quads[i];
+      const hw = q.w * 0.5;
+      const hd = q.d * 0.5;
+      const y = q.y;
+      pos.push(
+        q.x - hw, y, q.z - hd,
+        q.x + hw, y, q.z - hd,
+        q.x + hw, y, q.z + hd,
+        q.x - hw, y, q.z + hd
+      );
+      normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+      indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+      base += 4;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setIndex(indices);
+    return geo;
   }
 
   function lerp(a, b, t) {
@@ -668,10 +699,11 @@
       // 3 Curbside temporary pull-out pads neatly on the upper-right curb (for "挪出3辆" booster)
       const curbSlots = [];
       const curbZ = dockZ - 2.87;
+      const curbPadGeo = new THREE.PlaneGeometry(1.28, 2.05);
       for (let i = 0; i < 3; i++) {
         const cx = 2.52 + i * 1.48;
         const pad = new THREE.Mesh(
-          new THREE.PlaneGeometry(1.28, 2.05),
+          curbPadGeo,
           new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.14 })
         );
         pad.rotation.x = -Math.PI / 2;
@@ -755,27 +787,24 @@
       ave.receiveShadow = true;
       this.worldGroup.add(ave);
 
-      // Crisp Zebra Crosswalks
-      const whiteLineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+      // Crisp Zebra Crosswalks (merged into 1 draw call)
+      const zebraQuads = [];
       [-outerW * 0.45, outerW * 0.46].forEach((zx) => {
         for (let k = -2; k <= 2; k++) {
-          const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.32), whiteLineMat);
-          stripe.rotation.x = -Math.PI / 2;
-          stripe.position.set(zx, 0.03, dockZ + 0.15 + k * 0.65);
-          this.worldGroup.add(stripe);
+          zebraQuads.push({ x: zx, y: 0.03, z: dockZ + 0.15 + k * 0.65, w: 0.95, d: 0.32 });
         }
       });
+      this.worldGroup.add(new THREE.Mesh(mergeFlatQuads(zebraQuads), new THREE.MeshBasicMaterial({ color: 0xf8fafc })));
 
-      // Dashed white lane line
+      // Dashed white lane line (merged into 1 draw call + 1 material)
+      const dashQuads = [];
       for (let x = -18; x <= 18; x += 2.0) {
-        const dash = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.95, 0.12),
-          new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 })
-        );
-        dash.rotation.x = -Math.PI / 2;
-        dash.position.set(x, 0.03, roadMidTop);
-        this.worldGroup.add(dash);
+        dashQuads.push({ x, y: 0.03, z: roadMidTop, w: 0.95, d: 0.12 });
       }
+      this.worldGroup.add(new THREE.Mesh(
+        mergeFlatQuads(dashQuads),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 })
+      ));
 
       // Carry the road markings around the perimeter, leaving the playable tiles clear.
       const lanes = new THREE.Group();
@@ -832,20 +861,16 @@
       plazaTop.receiveShadow = true;
       this.worldGroup.add(plazaTop);
 
-      // Sunny yellow boundary line around parking grid
+      // Sunny yellow boundary line around parking grid (merged into 1 draw call)
       const borderMat = new THREE.MeshBasicMaterial({ color: M3D.srgbColor(palette.line), toneMapped: false });
       const bThick = 0.09;
-      const bTop = new THREE.Mesh(new THREE.PlaneGeometry(gridW + bThick * 2, bThick), borderMat);
-      bTop.rotation.x = -Math.PI / 2;
-      bTop.position.set(0, 0.172, minZ - bThick / 2);
-      const bBot = bTop.clone();
-      bBot.position.z = maxZ + bThick / 2;
-      const bLeft = new THREE.Mesh(new THREE.PlaneGeometry(bThick, gridD + bThick * 2), borderMat);
-      bLeft.rotation.x = -Math.PI / 2;
-      bLeft.position.set(minX - bThick / 2, 0.172, lotCenterZ);
-      const bRight = bLeft.clone();
-      bRight.position.x = maxX + bThick / 2;
-      this.worldGroup.add(bTop, bBot, bLeft, bRight);
+      const borderMesh = new THREE.Mesh(mergeFlatQuads([
+        { x: 0, y: 0.172, z: minZ - bThick / 2, w: gridW + bThick * 2, d: bThick },
+        { x: 0, y: 0.172, z: maxZ + bThick / 2, w: gridW + bThick * 2, d: bThick },
+        { x: minX - bThick / 2, y: 0.172, z: lotCenterZ, w: bThick, d: gridD + bThick * 2 },
+        { x: maxX + bThick / 2, y: 0.172, z: lotCenterZ, w: bThick, d: gridD + bThick * 2 },
+      ]), borderMat);
+      this.worldGroup.add(borderMesh);
     },
 
     _initRiderQueue(colorIndices) {

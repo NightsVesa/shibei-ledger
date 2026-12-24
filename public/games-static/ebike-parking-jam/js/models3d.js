@@ -8,9 +8,41 @@
 
   const THREE = global.THREE;
 
-  // Shared texture caches so memory stays tiny & crisp
+  // Shared texture & static geometry caches so memory stays tiny & crisp
   const arrowTexCache = {};
   const signTexCache = {};
+  const sharedCache = {};
+
+  function markShared(resource) {
+    resource.userData = resource.userData || {};
+    resource.userData.shared = true;
+    return resource;
+  }
+
+  function mergePositionedBoxes(specs) {
+    const pos = [], normals = [], indices = [];
+    const point = new THREE.Vector3();
+    for (let s = 0; s < specs.length; s++) {
+      const [w, h, d, ox, oy, oz] = specs[s];
+      const box = new THREE.BoxGeometry(w, h, d);
+      const p = box.attributes.position;
+      const n = box.attributes.normal;
+      const base = pos.length / 3;
+      for (let i = 0; i < p.count; i++) {
+        point.fromBufferAttribute(p, i);
+        pos.push(point.x + ox, point.y + oy, point.z + oz);
+        normals.push(n.getX(i), n.getY(i), n.getZ(i));
+      }
+      const idx = box.index;
+      for (let i = 0; i < idx.count; i++) indices.push(base + idx.getX(i));
+      box.dispose();
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setIndex(indices);
+    return geo;
+  }
 
   function createBoxArrowTexture(bgHex, stripeHex) {
     const key = bgHex + '|' + (stripeHex || '');
@@ -593,10 +625,12 @@
     if (tarpGroup) visual.add(tarpGroup);
     if (lockGroup) visual.add(lockGroup);
 
-    // Tight accurate hitbox matching the physical scooter hull (eliminates elevated click offset!)
-    const hitGeo = new THREE.BoxGeometry(1.18, 1.25, 2.38);
-    const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-    const hitbox = new THREE.Mesh(hitGeo, hitMat);
+    // Tight accurate hitbox matching the physical scooter hull (shared geometry/material)
+    if (!sharedCache.scooterHitGeo) {
+      sharedCache.scooterHitGeo = markShared(new THREE.BoxGeometry(1.18, 1.25, 2.38));
+      sharedCache.scooterHitMat = markShared(new THREE.MeshBasicMaterial({ visible: false }));
+    }
+    const hitbox = new THREE.Mesh(sharedCache.scooterHitGeo, sharedCache.scooterHitMat);
     hitbox.position.set(0, 0.64, 0.0);
     root.add(hitbox);
 
@@ -605,7 +639,7 @@
     riderAnchor.position.set(0, 0.88, 0.06);
     visual.add(riderAnchor);
 
-    // A soft contact shadow keeps the tyres visually connected to the ground.
+    // A soft contact shadow keeps the tyres visually connected to the ground (shared across scooters).
     if (!signTexCache.contact) {
       const c = document.createElement('canvas');
       c.width = c.height = 64;
@@ -618,8 +652,15 @@
       ctx.fillRect(0, 0, 64, 64);
       signTexCache.contact = new THREE.CanvasTexture(c);
     }
-    const contact = new THREE.Mesh(new THREE.PlaneGeometry(1.68, 2.86),
-      new THREE.MeshBasicMaterial({ map: signTexCache.contact, transparent: true, depthWrite: false }));
+    if (!sharedCache.contactGeo) {
+      sharedCache.contactGeo = markShared(new THREE.PlaneGeometry(1.68, 2.86));
+      sharedCache.contactMat = markShared(new THREE.MeshBasicMaterial({
+        map: signTexCache.contact,
+        transparent: true,
+        depthWrite: false,
+      }));
+    }
+    const contact = new THREE.Mesh(sharedCache.contactGeo, sharedCache.contactMat);
     contact.rotation.x = -Math.PI / 2;
     contact.position.y = 0.032;
     root.add(contact);
@@ -657,25 +698,29 @@
     const pantsMat = toyMat(0x334155, 0.65, 0.05);
     const visorMat = toyMat(0x0f172a, 0.15, 0.35);
 
-    // Stubby animated legs
-    const legGeo = new THREE.CylinderGeometry(0.10, 0.09, 0.36, 10);
-    const legL = new THREE.Mesh(legGeo, pantsMat);
+    // Stubby animated legs (shared geometry)
+    if (!sharedCache.riderLegGeo) {
+      sharedCache.riderLegGeo = markShared(new THREE.CylinderGeometry(0.10, 0.09, 0.36, 10));
+    }
+    const legL = new THREE.Mesh(sharedCache.riderLegGeo, pantsMat);
     legL.position.set(-0.13, 0.18, 0);
     group.add(legL);
-    const legR = new THREE.Mesh(legGeo, pantsMat);
+    const legR = new THREE.Mesh(sharedCache.riderLegGeo, pantsMat);
     legR.position.set(0.13, 0.18, 0);
     group.add(legR);
 
-    // Chubby hoodie torso
+    // Chubby hoodie torso + tiny backpack batched into one draw call
+    const torsoGroup = new THREE.Group();
     const torso = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 12), colMat);
     torso.scale.set(1.0, 1.15, 0.88);
     torso.position.set(0, 0.54, 0);
-    group.add(torso);
+    torsoGroup.add(torso);
 
-    // Tiny backpack on back (+Z)
     const pack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.18), toyMat(theme.bodyDark, 0.45));
     pack.position.set(0, 0.55, 0.24);
-    group.add(pack);
+    torsoGroup.add(pack);
+    batchPaint(torsoGroup);
+    group.add(torsoGroup);
 
     // Tilt the helmet and face together so the waiting riders can look up.
     const head = new THREE.Group();
@@ -863,6 +908,7 @@
     dome.position.y = 0.88;
     g.add(dome);
 
+    batchPaint(g);
     enableShadow(g);
     return g;
   }
@@ -902,6 +948,7 @@
       leg.position.set(lx, 0.22, 0);
       g.add(leg);
     });
+    batchPaint(g);
     enableShadow(g);
     return g;
   }
@@ -913,56 +960,69 @@
     const d = 2.45;
     const baseColor = locked ? 0xf59e0b : 0x38bdf8;
 
-    // Inner subtle glowing pad
+    // Inner subtle glowing pad + shared bay geometries
+    if (!sharedCache.bayPadGeo) {
+      const t = 0.09;
+      sharedCache.bayPadGeo = markShared(new THREE.PlaneGeometry(w - 0.12, d - 0.12));
+      sharedCache.bayRimGeo = markShared(mergePositionedBoxes([
+        [w, 0.04, t, 0, 0.04, -d / 2],
+        [w, 0.04, t, 0, 0.04, d / 2],
+        [t, 0.04, d, -w / 2, 0.04, 0],
+        [t, 0.04, d, w / 2, 0.04, 0],
+      ]));
+      const bolt = new THREE.Shape();
+      bolt.moveTo(0.10, 0.53);
+      bolt.lineTo(-0.32, -0.045);
+      bolt.lineTo(-0.055, -0.045);
+      bolt.lineTo(-0.14, -0.53);
+      bolt.lineTo(0.32, 0.09);
+      bolt.lineTo(0.05, 0.09);
+      bolt.closePath();
+      sharedCache.bayBoltGeo = markShared(new THREE.ShapeGeometry(bolt));
+      sharedCache.bayBoltMat = markShared(new THREE.MeshBasicMaterial({ color: 0xc7f6ff, toneMapped: false }));
+      sharedCache.bayPostGeo = markShared(roundedBox(0.55, 0.65, 0.39, 0.09));
+      sharedCache.bayPostMat = markShared(toyMat(0xf8fafc, 0.25));
+      sharedCache.bayLedGeo = markShared(roundedBox(0.36, 0.08, 0.18, 0.03));
+      sharedCache.bayLockBodyGeo = markShared(roundedBox(0.65, 0.51, 0.28, 0.085));
+      sharedCache.bayLockBodyMat = markShared(toyMat(0xf59e0b, 0.22, 0.3));
+      sharedCache.bayShackleGeo = markShared(new THREE.TorusGeometry(0.18, 0.055, 8, 16, Math.PI));
+      sharedCache.bayShackleMat = markShared(toyMat(0xfef08a, 0.2, 0.6));
+      sharedCache.bayHitGeo = markShared(new THREE.BoxGeometry(w + 0.1, 1.0, d + 0.2));
+      sharedCache.bayHitMat = markShared(new THREE.MeshBasicMaterial({ visible: false }));
+    }
+
     const padMat = new THREE.MeshBasicMaterial({
       color: locked ? 0xfef08a : 0xe0f2fe,
       transparent: true,
       opacity: locked ? 0.34 : 0.18,
     });
-    const pad = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.12, d - 0.12), padMat);
+    const pad = new THREE.Mesh(sharedCache.bayPadGeo, padMat);
     pad.rotation.x = -Math.PI / 2;
     pad.position.y = 0.03;
     g.add(pad);
 
-    // Crisp glowing neon rectangular border (4 thin bars)
+    // Crisp glowing neon rectangular border (merged 4 bars into 1 draw call)
     const rimMat = new THREE.MeshStandardMaterial({
       color: locked ? 0xfde047 : 0xffffff,
       emissive: baseColor,
       emissiveIntensity: 0.75,
       roughness: 0.2,
     });
-    const t = 0.09;
-    const topBar = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, t), rimMat);
-    topBar.position.set(0, 0.04, -d / 2);
-    const botBar = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, t), rimMat);
-    botBar.position.set(0, 0.04, d / 2);
-    const leftBar = new THREE.Mesh(new THREE.BoxGeometry(t, 0.04, d), rimMat);
-    leftBar.position.set(-w / 2, 0.04, 0);
-    const rightBar = new THREE.Mesh(new THREE.BoxGeometry(t, 0.04, d), rimMat);
-    rightBar.position.set(w / 2, 0.04, 0);
-    g.add(topBar, botBar, leftBar, rightBar);
+    const rimMesh = new THREE.Mesh(sharedCache.bayRimGeo, rimMat);
+    g.add(rimMesh);
 
-    const bolt = new THREE.Shape();
-    bolt.moveTo(0.10, 0.53);
-    bolt.lineTo(-0.32, -0.045);
-    bolt.lineTo(-0.055, -0.045);
-    bolt.lineTo(-0.14, -0.53);
-    bolt.lineTo(0.32, 0.09);
-    bolt.lineTo(0.05, 0.09);
-    bolt.closePath();
-    const charging = new THREE.Mesh(new THREE.ShapeGeometry(bolt),
-      new THREE.MeshBasicMaterial({ color: 0xc7f6ff, toneMapped: false }));
+    const charging = new THREE.Mesh(sharedCache.bayBoltGeo, sharedCache.bayBoltMat);
     charging.rotation.x = -Math.PI / 2;
     charging.position.y = 0.065;
     charging.visible = !locked;
     g.add(charging);
 
     // Compact cute white-and-mint 3D EV charging mini-post at top of bay!
-    const post = new THREE.Mesh(roundedBox(0.55, 0.65, 0.39, 0.09), toyMat(0xf8fafc, 0.25));
+    const post = new THREE.Mesh(sharedCache.bayPostGeo, sharedCache.bayPostMat);
     post.position.set(0, 0.33, -d / 2 - 0.26);
     g.add(post);
     const led = new THREE.Mesh(
-      roundedBox(0.36, 0.08, 0.18, 0.03),
+      sharedCache.bayLedGeo,
       new THREE.MeshStandardMaterial({
         color: locked ? 0xfacc15 : 0x38bdf8,
         emissive: locked ? 0xf59e0b : 0x0ea5e9,
@@ -974,9 +1034,9 @@
 
     // Floating golden padlock group if locked VIP bay
     const lockGroup = new THREE.Group();
-    const lockBody = new THREE.Mesh(roundedBox(0.65, 0.51, 0.28, 0.085), toyMat(0xf59e0b, 0.22, 0.3));
+    const lockBody = new THREE.Mesh(sharedCache.bayLockBodyGeo, sharedCache.bayLockBodyMat);
     lockBody.position.set(0, 0.45, 0);
-    const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.055, 8, 16, Math.PI), toyMat(0xfef08a, 0.2, 0.6));
+    const shackle = new THREE.Mesh(sharedCache.bayShackleGeo, sharedCache.bayShackleMat);
     shackle.position.set(0, 0.68, 0);
     lockGroup.rotation.x = -0.7;
     lockGroup.add(lockBody, shackle);
@@ -984,10 +1044,7 @@
     g.add(lockGroup);
 
     // Hitbox for clicking VIP locked slot directly in 3D
-    const hitbox = new THREE.Mesh(
-      new THREE.BoxGeometry(w + 0.1, 1.0, d + 0.2),
-      new THREE.MeshBasicMaterial({ visible: false })
-    );
+    const hitbox = new THREE.Mesh(sharedCache.bayHitGeo, sharedCache.bayHitMat);
     hitbox.position.y = 0.5;
     g.add(hitbox);
 
