@@ -13,6 +13,21 @@ export default defineConfig({
     vue(),
     tailwindcss(),
 
+    // 直达游戏页时，资源清单先于 Vue 和账簿模块执行。大厅复用同一模块。
+    {
+      name: 'arcade-early-start',
+      apply: 'build',
+      transformIndexHtml(_html, ctx) {
+        const entry = Object.values(ctx.bundle ?? {}).find(chunk =>
+          chunk.type === 'chunk' && chunk.name === 'game-prefetch')
+        if (entry) return [{
+          tag: 'script',
+          attrs: { type: 'module', async: true, src: '/' + entry.fileName },
+          injectTo: 'head-prepend',
+        }]
+      },
+    },
+
     // public 默认原样复制。保留独立入口和经典脚本的执行顺序，仅压缩自有游戏脚本。
     {
       name: 'minify-arcade-scripts',
@@ -117,6 +132,10 @@ export default defineConfig({
       output: {
         codeSplitting: {
           groups: [
+            {
+              name: 'game-prefetch',
+              test: /[\\/]src[\\/]lib[\\/]game-prefetch\.ts$/,
+            },
             {
               name: 'vendor-vue',
               test: /[\\/]node_modules[\\/](vue|@vue|vue-router|pinia|@vueuse)[\\/]/,

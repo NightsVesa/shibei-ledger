@@ -51,18 +51,32 @@ function shouldSkipPrefetch(): boolean {
   return Boolean(conn?.saveData || conn?.effectiveType?.endsWith('2g'))
 }
 
-function prefetchUrl(url: string): void {
+function prefetchUrl(url: string, preload = false): void {
   if (typeof document === 'undefined' || prefetchedUrls.has(url)) return
   prefetchedUrls.add(url)
 
   const link = document.createElement('link')
-  link.rel = 'prefetch'
+  link.rel = preload ? 'preload' : 'prefetch'
+  if (preload) link.as = url.includes('.css') ? 'style' : 'script'
   link.href = url
   link.onerror = () => {
     prefetchedUrls.delete(url)
     link.remove()
   }
   document.head.appendChild(link)
+}
+
+// 直达链接已选定游戏，只并行加载它必需的脚本和样式。入口由 iframe 自己导航。
+function preloadGameResources(slug: string): void {
+  if (!Object.hasOwn(GAME_ASSET_MANIFEST, slug)) return
+  for (const url of GAME_ASSET_MANIFEST[slug]!) {
+    if (!url.endsWith('.html')) prefetchUrl(url, true)
+  }
+}
+
+if (typeof location !== 'undefined') {
+  const match = /^\/games\/([^/]+)\/?$/.exec(location.pathname)
+  if (match) preloadGameResources(match[1]!)
 }
 
 export function prefetchGameAssets(slug: string): void {
