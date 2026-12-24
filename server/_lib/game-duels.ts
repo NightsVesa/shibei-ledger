@@ -1,0 +1,176 @@
+/** 双人小游戏对战查询、成员校验与胜负判定辅助模块。 */
+import { desc, eq, inArray, isNull } from 'drizzle-orm'
+import { gameDuels, members, type GameDuel } from '../../db/schema.ts'
+import type { GameDuelDto, GameDuelsResponse } from '../../shared/contracts.ts'
+import { db } from './db.ts'
+import { ApiError } from './http.ts'
+
+export const DUEL_INVITE_TTL_MS = 10 * 60 * 1000
+
+export function generateDuelSeed(): number {
+  return Math.floor(100_000 + Math.random() * 899_999)
+}
+
+export function effectiveDuelStatus(row: GameDuel, now: Date): GameDuel['status'] {
+  if (row.status === 'pending' && row.expiresAt.getTime() <= now.getTime()) {
+    return 'expired'
+  }
+  return row.status
+}
+
+export function mapGameDuelDto(
+  row: GameDuel,
+  memberNames: Map<string, string>,
+  now = new Date(),
+): GameDuelDto {
+  const status = effectiveDuelStatus(row, now)
+  return {
+    id: row.id,
+    gameSlug: row.gameSlug,
+    mode: row.mode,
+    status,
+    seed: row.seed,
+    challengerMemberId: row.challengerMemberId,
+    challengerName: memberNames.get(row.challengerMemberId) ?? '成员1',
+    opponentMemberId: row.opponentMemberId,
+    opponentName: memberNames.get(row.opponentMemberId) ?? '成员2',
+    challengerScore: row.challengerScore,
+    opponentScore: row.opponentScore,
+    winnerMemberId: row.winnerMemberId,
+    winnerName: row.winnerMemberId ? (memberNames.get(row.winnerMemberId) ?? null) : null,
+    isDraw: row.isDraw,
+    expiresAt: row.expiresAt.toISOString(),
+    acceptedAt: row.acceptedAt ? row.acceptedAt.toISOString() : null,
+    completedAt: row.completedAt ? row.completedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+  }
+}
+
+export async function loadMemberNameMap(): Promise<Map<string, string>> {
+  const rows = await db()
+    .select({ id: members.id, name: members.name })
+    .from(members)
+  return new Map(rows.map((row) => [row.id, row.name]))
+}
+
+export async function assertDistinctActiveMembers(
+  challengerMemberId: string,
+  opponentMemberId: string,
+): Promise<Map<string, string>> {
+  if (challengerMemberId === opponentMemberId) {
+    throw new ApiError(400, '对战双方必须是不同的记账成员', 'same_member_duel')
+  }
+
+  const rows = await db()
+    .select({ id: members.id, name: members.name })
+    .from(members)
+    .where(inArray(members.id, [challengerMemberId, opponentMemberId]))
+
+  const map = new Map(rows.map((r) => [r.id, r.name]))
+  if (!map.has(challengerMemberId) || !map.has(opponentMemberId)) {
+    throw new ApiError(404, '未找到指定的记账成员', 'member_not_found')
+  }
+  return map
+}
+
+export async function loadGameDuelById(id: string): Promise<GameDuelDto | null> {
+  const [row] = await db()
+    .select()
+    .from(gameDuels)
+    .where(eq(gameDuels.id, id))
+    .limit(1)
+  if (!row) return null
+  const memberNames = await loadMemberNameMap()
+  return mapGameDuelDto(row, memberNames)
+}
+
+export async function loadGameDuelsResponse(memberId?: string): Promise<GameDuelsResponse> {
+  const [memberRows, duelRows] = await Promise.all([
+    db()
+      .select({ id: members.id, name: members.name, archivedAt: members.archivedAt })
+      .from(members)
+      .where(isNull(members.archivedAt)),
+    db()
+      .select()
+      .from(gameDuels)
+      .orderBy(desc(gameDuels.createdAt))
+      .limit(50),
+  ])
+
+  const allMemberNames = new Map(memberRows.map((m) => [m.id, m.name]))
+  const now = new Date()
+  const mapped = duelRows.map((row) => mapGameDuelDto(row, allMemberNames, now))
+
+  const incoming = memberId
+    ? mapped.filter((d) => d.status === 'pending' && d.opponentMemberId === memberId)
+    : mapped.filter((d) => d.status === 'pending')
+
+  const outgoing = memberId
+    ? mapped.filter((d) => d.status === 'pending' && d.challengerMemberId === memberId)
+    : []
+
+  const active = memberId
+    ? mapped.filter(
+        (d) =>
+          d.status === 'accepted' &&
+          (d.challengerMemberId === memberId || d.opponentMemberId === memberId),
+      )
+    : mapped.filter((d) => d.status === 'accepted')
+
+  const completed = mapped.filter((d) => d.status === 'completed')
+  const history = completed.slice(0, 20)
+
+  const winCounts = new Map<string, number>()
+  for (const m of memberRows) {
+    winCounts.set(m.id, 0)
+  }
+
+  let draws = 0
+  for (const d of completed) {
+    if (d.isDraw || !d.winnerMemberId) {
+      draws += 1
+    } else {
+      winCounts.set(d.winnerMemberId, (winCounts.get(d.winnerMemberId) ?? 0) + 1)
+    }
+  }
+
+  const scoreboard = memberRows.map((m) => ({
+    memberId: m.id,
+    memberName: m.name,
+    wins: winCounts.get(m.id) ?? 0,
+  }))
+
+  return {
+    incoming,
+    outgoing,
+    active,
+    history,
+    scoreboard,
+    draws,
+  }
+}
+
+export function resolveWinner(
+  challengerMemberId: string,
+  opponentMemberId: string,
+  challengerScore: number,
+  opponentScore: number,
+  explicitWinner?: 'challenger' | 'opponent' | 'draw',
+): { winnerMemberId: string | null; isDraw: boolean } {
+  if (explicitWinner === 'challenger') {
+    return { winnerMemberId: challengerMemberId, isDraw: false }
+  }
+  if (explicitWinner === 'opponent') {
+    return { winnerMemberId: opponentMemberId, isDraw: false }
+  }
+  if (explicitWinner === 'draw') {
+    return { winnerMemberId: null, isDraw: true }
+  }
+  if (challengerScore > opponentScore) {
+    return { winnerMemberId: challengerMemberId, isDraw: false }
+  }
+  if (opponentScore > challengerScore) {
+    return { winnerMemberId: opponentMemberId, isDraw: false }
+  }
+  return { winnerMemberId: null, isDraw: true }
+}

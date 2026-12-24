@@ -117,3 +117,19 @@ export const SUBSCRIPTION_STATUS_LABELS: Record<SubscriptionStatus, string> = {
   paused: '已暂停',
   cancelled: '已取消',
 }
+
+export const GAME_DUEL_STATUSES = [
+  'pending',
+  'accepted',
+  'declined',
+  'cancelled',
+  'completed',
+  'expired',
+] as const
+export type GameDuelStatus = (typeof GAME_DUEL_STATUSES)[number]
+
+export const GAME_DUEL_MODES = ['duel-local', 'duel-seed'] as const
+export type GameDuelMode = (typeof GAME_DUEL_MODES)[number]
+
+export const MULTIPLAYER_GAME_SLUGS = ['fruit-merge', 'sheep-stack', 'neon-air-hockey'] as const
+export type MultiplayerGameSlug = (typeof MULTIPLAYER_GAME_SLUGS)[number]
