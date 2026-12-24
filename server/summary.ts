@@ -18,7 +18,7 @@ export default route({
     const [groups, members, page] = await Promise.all([
       loadGroups(from, to, owner),
       owner === 'all' ? loadMembers() : undefined,
-      query.recent ? loadTransactions({ from, to, owner, limit: query.recent }) : undefined,
+      query.recent ? loadTransactions({ from, to, owner, limit: query.recent }, false) : undefined,
     ])
     const { totals, averageDailyExpenseCents, ownerBreakdown } = buildStats(groups, month, 2, today, {
       includeOwnerBreakdown: owner === 'all', members,

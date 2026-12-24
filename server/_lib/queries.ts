@@ -189,11 +189,26 @@ function conditionsFor(filter: TransactionFilter): SQL[] {
   return conditions
 }
 
-/** 返回已加载流水与区间总数，便于显示未加载提示。 */
+/** 返回已加载流水与区间总数；只需前 N 条（如概览最近 5 笔）时跳过 count(*) 窗口全表扫描以走索引早停。 */
 export async function loadTransactions(
   filter: TransactionFilter,
+  includeTotal = true,
 ): Promise<{ items: TransactionDto[]; totalCount: number }> {
   const limit = filter.limit ?? 500
+
+  if (!includeTotal) {
+    const rows = await baseDetailQuery()
+      .where(and(...conditionsFor(filter)))
+      .orderBy(
+        desc(transactions.occurredOn),
+        desc(transactions.createdAt),
+        desc(transactions.id),
+      )
+      .limit(limit)
+
+    const items = await attachRefunds(rows.map(toDto))
+    return { items, totalCount: items.length }
+  }
 
   // 多取一条用于判断「还有没有更多」，返回前裁掉
   const rows = await baseQuery()
