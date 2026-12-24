@@ -17,6 +17,23 @@ export interface LocalMeta {
   value: string
 }
 
+let dbEpoch = 0
+const mutationListeners = new Set<() => void>()
+
+export function getLocalDbEpoch(): number {
+  return dbEpoch
+}
+
+export function invalidateLocalDbCache(): void {
+  dbEpoch += 1
+  for (const listener of mutationListeners) listener()
+}
+
+export function onLocalDbMutated(listener: () => void): () => void {
+  mutationListeners.add(listener)
+  return () => mutationListeners.delete(listener)
+}
+
 /** 账目与待同步队列分开存储；服务器快照永远不会覆盖本机待同步操作。 */
 export class LedgerDatabase extends Dexie {
   members!: Table<MemberDto, string>
@@ -37,11 +54,51 @@ export class LedgerDatabase extends Dexie {
       members: 'id', accounts: 'id', categories: 'id', transactions: 'id, occurredOn, memberId',
       outbox: '++sequence, id', meta: 'key', resources: 'key',
     })
+
+    // 在 DBCore 层统一拦截所有核心表写入与清空，保证内存快照零陈旧。
+    this.use({
+      stack: 'dbcore',
+      name: 'shibei-cache-invalidator',
+      create(downlevelDatabase) {
+        return {
+          ...downlevelDatabase,
+          table(tableName) {
+            const downlevelTable = downlevelDatabase.table(tableName)
+            if (tableName === 'resources') return downlevelTable
+            return {
+              ...downlevelTable,
+              mutate(req) {
+                invalidateLocalDbCache()
+                return downlevelTable.mutate(req).then((res) => {
+                  invalidateLocalDbCache()
+                  return res
+                })
+              },
+            }
+          },
+        }
+      },
+    })
+    this.on('close', invalidateLocalDbCache)
   }
 }
 
 export const localDb = new LedgerDatabase()
 
+let cachedSessionEpoch = -1
+let cachedSessionValue = false
+
 export async function hasOfflineSession(): Promise<boolean> {
-  try { return Boolean((await localDb.meta.get('session'))?.value) } catch { return false }
+  const epoch = dbEpoch
+  if (cachedSessionEpoch === epoch) return cachedSessionValue
+  try {
+    const value = Boolean((await localDb.meta.get('session'))?.value)
+    if (dbEpoch === epoch) {
+      cachedSessionEpoch = epoch
+      cachedSessionValue = value
+    }
+    return value
+  } catch {
+    return false
+  }
 }
