@@ -1,6 +1,4 @@
-/** 应用入口，字体均由本地资源提供，中文点阵字体在主样式中声明。 */
-import '@fontsource/ibm-plex-mono/400.css'
-import '@fontsource/ibm-plex-mono/500.css'
+/** 应用入口，字体均由本地资源提供，等宽拉丁与中文点阵字体在主样式中按 WOFF2 子集声明。 */
 import './assets/main.css'
 import './assets/themes.css'
 

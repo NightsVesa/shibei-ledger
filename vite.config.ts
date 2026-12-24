@@ -55,6 +55,30 @@ export default defineConfig({
     sourcemap: false,
     // 资源独立输出以便缓存，并避免 CSP 允许 data 字体来源。
     assetsInlineLimit: 0,
+    // 按稳定性拆分第三方依赖与业务代码，发版更新时浏览器与 Service Worker 可长期复用 vendor 缓存。
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-vue',
+              test: /[\\/]node_modules[\\/](vue|@vue|vue-router|pinia|@vueuse)[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'vendor-db',
+              test: /[\\/]node_modules[\\/]dexie[\\/]/,
+              priority: 25,
+            },
+            {
+              name: 'vendor-ui',
+              test: /[\\/]node_modules[\\/](reka-ui|@internationalized|motion|framer-motion|vue-sonner|@lucide)[\\/]/,
+              priority: 20,
+            },
+          ],
+        },
+      },
+    },
   },
 
   // 版本号只有一个来源：package.json。构建时注入，避免各处手写而漂移。

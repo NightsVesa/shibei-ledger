@@ -12,6 +12,23 @@
 /* 深色变体仅由 .dark 类启用，不跟随系统主题。 */
 @custom-variant dark (&:is(.dark *));
 
+/* 仅加载拉丁字母与数字的 WOFF2 子集（目标 es2022 均原生支持），省去 18 份冗余字体与旧格式回退。 */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2') format('woff2');
+}
+
 /* 中文使用 OFL-1.1 点阵字体子集，ASCII 字符由等宽字体显示。 */
 @font-face {
   font-family: 'Shibei Dot';
