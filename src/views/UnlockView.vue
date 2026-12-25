@@ -3,6 +3,7 @@
 import { Gamepad2, LoaderCircle } from '@lucide/vue'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { returnPath } from '@/router/access'
 import AppMark from '@/components/AppMark.vue'
 import ReceiptHead from '@/components/receipt/ReceiptHead.vue'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
@@ -50,17 +51,11 @@ async function submit(): Promise<void> {
   const ok = await session.login(value)
   submitting.value = false
 
-  if (!ok) return
+  if (!ok || route.name !== 'unlock') return
 
   key.value = ''
 
-  // 登录后返回原页面，仅接受站内绝对路径。
-  const rawNext = route.query.next
-  const next =
-    typeof rawNext === 'string' && rawNext.startsWith('/') && !rawNext.startsWith('//')
-      ? rawNext
-      : '/'
-  await router.replace(next)
+  await router.replace(returnPath(router, route.query.next))
 }
 </script>
 

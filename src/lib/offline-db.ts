@@ -85,20 +85,7 @@ export class LedgerDatabase extends Dexie {
 
 export const localDb = new LedgerDatabase()
 
-let cachedSessionEpoch = -1
-let cachedSessionValue = false
-
+// 仅在会话检查时读取。其他标签页可能已经退出，不能复用内存中的授权。
 export async function hasOfflineSession(): Promise<boolean> {
-  const epoch = dbEpoch
-  if (cachedSessionEpoch === epoch) return cachedSessionValue
-  try {
-    const value = Boolean((await localDb.meta.get('session'))?.value)
-    if (dbEpoch === epoch) {
-      cachedSessionEpoch = epoch
-      cachedSessionValue = value
-    }
-    return value
-  } catch {
-    return false
-  }
+  return Boolean((await localDb.meta.get('session'))?.value)
 }

@@ -148,7 +148,7 @@ watch(
     if (authed) {
       duels.startPolling()
       void duels.refresh(true)
-    } else if (status === 'anonymous') {
+    } else if (status !== 'checking') {
       duels.reset()
     }
   },

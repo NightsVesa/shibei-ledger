@@ -1,4 +1,5 @@
-import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { createRouter, createWebHistory, type RouteRecordRaw, type RouterHistory } from 'vue-router'
+import { returnPath, unlockLocation } from './access'
 import AppShell from '@/components/AppShell.vue'
 import { isChunkLoadError, recoverFromChunkError } from '@/lib/chunk-recovery'
 import { localDb } from '@/lib/offline-db'
@@ -72,50 +73,52 @@ const routes: RouteRecordRaw[] = [
   },
 ]
 
-export const router = createRouter({
-  history: createWebHistory(),
-  routes,
-  scrollBehavior(_to, _from, savedPosition) {
-    return savedPosition ?? { top: 0 }
-  },
-})
+export function createLedgerRouter(history: RouterHistory) {
+  const router = createRouter({
+    history,
+    routes,
+    scrollBehavior(_to, _from, savedPosition) {
+      return savedPosition ?? { top: 0 }
+    },
+  })
 
-/** 路由放行前检查会话，未登录时转到访问密钥页。 */
-router.beforeEach(async (to) => {
-  // 小游戏大厅与游玩页完全公开，无需阻塞等待服务端会话校验。
-  if (to.meta.public && to.name !== 'unlock') {
-    return true
-  }
+  // 异步准备后先让 Router 取消过期导航，避免旧守卫的重定向覆盖新页面。
+  router.beforeEach(async (to) => {
+    if (to.meta.public && to.name !== 'unlock') return
 
-  const session = useSessionStore()
+    const session = useSessionStore()
+    if (session.status === 'unknown' || session.status === 'checking') await session.refresh()
+    if (to.meta.public || !session.authenticated || offlineReady.value) return
 
-  if (session.status === 'unknown' || session.status === 'checking') {
-    await session.refresh()
-  }
-
-  if (to.meta.public) {
-    // 已登录还去密钥页没有意义，直接送回账簿
-    if (session.authenticated && to.name === 'unlock') return { name: 'overview' }
-    return true
-  }
-
-  if (!session.authenticated) {
-    return { name: 'unlock', query: to.fullPath === '/' ? {} : { next: to.fullPath } }
-  }
-
-  if (!offlineReady.value && !await localDb.meta.get('ready')) {
+    try {
+      offlineReady.value = Boolean(await localDb.meta.get('ready'))
+    } catch {
+      if (session.authenticated) session.storageFailed()
+      return
+    }
+    if (offlineReady.value || !session.authenticated) return
     // 设置页展示运行状态与退出入口，不应被首次离线同步阻塞。
     if (to.name === 'settings') void syncOffline()
     else await syncOffline()
-  } else {
-    offlineReady.value = true
-  }
+  })
 
-  return true
-})
+  // 同步期间也可能收到 401，此时 AppShell 尚未挂载。
+  router.beforeResolve((to) => {
+    if (to.meta.public && to.name !== 'unlock') return
+    const session = useSessionStore()
+    if (to.name === 'unlock') {
+      if (session.authenticated) return returnPath(router, to.query.next)
+      return
+    }
+    if (!session.authenticated && session.status !== 'unavailable') return unlockLocation(to.fullPath)
+  })
 
-router.onError((error, to) => {
-  if (isChunkLoadError(error)) {
-    recoverFromChunkError(to.fullPath)
-  }
-})
+  router.onError((error, to) => {
+    if (isChunkLoadError(error)) {
+      recoverFromChunkError(to.fullPath)
+    }
+  })
+  return router
+}
+
+export const router = createLedgerRouter(createWebHistory())

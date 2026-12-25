@@ -1,18 +1,13 @@
 <script setup lang="ts">
 import { liveQuery } from 'dexie'
-import { computed, onMounted, onScopeDispose, watch } from 'vue'
+import { computed, onMounted, onScopeDispose } from 'vue'
 import { localDb } from '@/lib/offline-db'
 import { offlineReady, online, pendingCount, syncError, syncing, syncOffline } from '@/lib/offline'
 import { useLedgerStore } from '@/stores/ledger'
 import { useSessionStore } from '@/stores/session'
-import { useRouter } from 'vue-router'
 
 const ledger = useLedgerStore()
 const session = useSessionStore()
-const router = useRouter()
-watch(() => session.status, (status) => {
-  if (status === 'anonymous') void router.replace({ name: 'unlock' })
-})
 const label = computed(() => syncing.value ? '正在同步' : !online.value
   ? !offlineReady.value ? '离线 · 请先联网同步' : pendingCount.value ? `离线 · ${pendingCount.value} 笔待同步` : '离线 · 可查看和记账'
   : syncError.value ? pendingCount.value ? `${pendingCount.value} 笔待同步` : '同步未完成'

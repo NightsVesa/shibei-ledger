@@ -20,6 +20,12 @@ export class ApiError extends Error {
 /** 会话失效时广播，由 session store 统一处理 */
 export const SESSION_EXPIRED_EVENT = 'shibei:session-expired'
 
+// 重新登录后，旧请求迟到的 401 不应注销新会话。
+let sessionGeneration = 0
+export function invalidateSessionRequests(): void {
+  sessionGeneration++
+}
+
 function messageForStatus(status: number): string {
   switch (status) {
     case 401:
@@ -44,6 +50,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     headers.set('content-type', 'application/json')
   }
 
+  const generation = sessionGeneration
   let response: Response
   try {
     response = await fetch(path, {
@@ -57,7 +64,8 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     throw new ApiError(0, '无法连接服务器，请检查网络后重试。', 'network_error')
   }
 
-  const text = await response.text()
+  // 即便拒绝响应的正文中途断开，也要保留已收到的 HTTP 状态。
+  const text = response.ok ? await response.text() : await response.text().catch(() => '')
   let payload: unknown
   if (text !== '') {
     try {
@@ -72,9 +80,9 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     const code = data?.code ?? 'error'
     const error = new ApiError(response.status, data?.error ?? messageForStatus(response.status), code)
 
-    // 只有「守卫拒绝」属于会话失效；登录接口自己返回的 401（密钥不对）
-    // 不该把用户踢回密钥页——他本来就在那里。
-    if (response.status === 401 && code === 'unauthorized') {
+    // 会话探测由 refresh 等待撤销完成。业务接口只有当前会话的守卫拒绝才触发失效。
+    if (response.status === 401 && code === 'unauthorized'
+      && generation === sessionGeneration && path !== '/api/auth/session') {
       window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT))
     }
 
