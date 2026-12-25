@@ -132,6 +132,8 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
   let stopped = false
   let inFlight = false
   let pendingFlush = false
+  let urgentUpdate = false
+  let hidden = false
   let dirty = true
   let failures = 0
   let pollTimer: ReturnType<typeof setTimeout> | undefined
@@ -201,7 +203,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
   }
 
   function send(packet: object) {
-    if (transport !== 'p2p' || dc?.readyState !== 'open') return
+    if (hidden || transport !== 'p2p' || dc?.readyState !== 'open') return
     try {
       if (dc.bufferedAmount > 65536) return
       dc.send(JSON.stringify(packet))
@@ -245,7 +247,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
     }
     channel.onclose = channel.onerror = fallback
     channel.onmessage = (event) => {
-      if (stopped || channel !== dc || typeof event.data !== 'string' || event.data.length > 16384) return
+      if (stopped || hidden || channel !== dc || typeof event.data !== 'string' || event.data.length > 16384) return
       let packet: Record<string, unknown>
       try {
         packet = JSON.parse(event.data)
@@ -402,13 +404,24 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
     pollTimer = setTimeout(() => void pump(false), delay)
   }
 
+  // 连消、道具和比分常在同一帧触发。合并短时间内的更新，保留最后的完整状态。
+  function flushSoon() {
+    if (failures || hidden) return
+    if (inFlight) {
+      urgentUpdate = true
+      return
+    }
+    schedule(Math.max(0, 180 - (Date.now() - lastWrite)))
+  }
+
   async function pump(force: boolean) {
-    if (stopped) return
+    if (stopped || hidden) return
     if (inFlight) {
       if (force) pendingFlush = true
       return
     }
     inFlight = true
+    urgentUpdate = false
     const write = force || dirty || Date.now() - lastWrite >= 3000
     if (write) dirty = false
     try {
@@ -424,12 +437,14 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
       }
     } finally {
       inFlight = false
-      if (!stopped) {
+      if (!stopped && !hidden) {
         if (failures) {
           schedule(Math.min(5000, 400 * 2 ** Math.min(4, failures - 1)))
         } else if (pendingFlush) {
           pendingFlush = false
           void pump(true)
+        } else if (urgentUpdate) {
+          flushSoon()
         } else {
           schedule(!started && options.onStart ? 300 : transport === 'p2p' ? 2400 : isHockey ? 220 : 520)
         }
@@ -438,6 +453,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
   }
 
   function checkConnection() {
+    if (hidden) return
     const now = Date.now()
     if (transport === 'p2p') {
       if (now - lastDirect > 3500) fallback()
@@ -454,7 +470,22 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
     if (peerOnline && now - lastPeer > 8000) connection(transport, false)
   }
 
+  function visibilityChanged() {
+    hidden = document.visibilityState === 'hidden'
+    if (hidden) {
+      // 后台的游戏帧会被挂起。停止心跳，让对端暂停冰球并允许失联对局过期。
+      clearTimeout(pollTimer)
+    } else {
+      checkConnection()
+      if (!inFlight) void pump(true)
+    }
+  }
+
   function start() {
+    if (typeof document !== 'undefined') {
+      hidden = document.visibilityState === 'hidden'
+      document.addEventListener('visibilitychange', visibilityChanged)
+    }
     connectingSince = Date.now()
     watchdog = setInterval(checkConnection, 1000)
     options.onConnectionChange({ transport, peerOnline })
@@ -469,6 +500,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
 
   function stop() {
     stopped = true
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', visibilityChanged)
     clearInterval(watchdog)
     clearTimeout(pollTimer)
     closeRtc()
@@ -479,8 +511,8 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
     localState = { ...localState, ...partial, stateSeq: ++stateSeq, updatedAt: Date.now() }
     dirty = true
     if (!isHockey) send({ _kind: 'live-state', ...localState })
-    if (immediate && (!failures || partial.finishedScore !== undefined) &&
-        (transport !== 'p2p' || isHockey || partial.finishedScore !== undefined)) void pump(true)
+    if (partial.finishedScore !== undefined) void pump(true)
+    else if (immediate && (transport !== 'p2p' || isHockey)) flushSoon()
   }
 
   function sendAttack(kind: 'garbage' | 'fog', power = 1) {
@@ -489,7 +521,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
     outgoing.push(entry)
     send({ _kind: 'attack', ...entry })
     dirty = true
-    if (!failures && transport !== 'p2p') void pump(true)
+    if (transport !== 'p2p') flushSoon()
   }
 
   function sendRtcPacket(packet: Record<string, unknown>) {

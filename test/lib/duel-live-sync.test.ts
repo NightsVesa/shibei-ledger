@@ -57,26 +57,23 @@ describe('双机实时联机同步会话 (duel-live-sync)', () => {
     const receivedAttacks: Array<{ seq: number; kind: string }> = []
     const completed: GameDuelDto[] = []
 
+    const snapshot = () => makeDuel({
+      status: currentStatus,
+      challengerScore: currentStatus === 'completed' ? 520 : null,
+      opponentScore: currentStatus === 'completed' ? 410 : null,
+      winnerMemberId: currentStatus === 'completed' ? MEMBER_A : null,
+      winnerName: currentStatus === 'completed' ? '阿明' : null,
+      liveState: currentStatus === 'completed' ? null : { challenger: syncedPayloads.at(-1) ?? null, opponent: remoteSide },
+    })
     const session = createDuelLiveSession({
       duelId: DUEL_ID,
       gameSlug: 'fruit-merge',
       role: 'challenger',
       syncState: async (state) => {
         syncedPayloads.push(state)
-        return makeDuel({
-          status: currentStatus,
-          liveState: { challenger: state, opponent: remoteSide },
-        })
+        return snapshot()
       },
-      fetchDuel: async () =>
-        makeDuel({
-          status: currentStatus,
-          challengerScore: currentStatus === 'completed' ? 520 : null,
-          opponentScore: currentStatus === 'completed' ? 410 : null,
-          winnerMemberId: currentStatus === 'completed' ? MEMBER_A : null,
-          winnerName: currentStatus === 'completed' ? '阿明' : null,
-          liveState: { challenger: syncedPayloads.at(-1) ?? null, opponent: remoteSide },
-        }),
+      fetchDuel: async () => snapshot(),
       onRemoteState: (remote) => remoteStates.push(remote),
       onRemoteAttack: (attack) => receivedAttacks.push({ seq: attack.seq, kind: attack.kind }),
       onRtcMessage: () => {},
@@ -115,8 +112,8 @@ describe('双机实时联机同步会话 (duel-live-sync)', () => {
       },
       true,
     )
-    await vi.advanceTimersByTimeAsync(10)
-
+    await vi.advanceTimersByTimeAsync(200)
+    expect(syncedPayloads).toHaveLength(2)
     expect(syncedPayloads.at(-1)?.attacks).toHaveLength(1)
     expect(syncedPayloads.at(-1)?.attacks?.[0]?.seq).toBe(1)
     expect(syncedPayloads.at(-1)?.board?.balls?.[0]?.t).toBe(2)
@@ -250,6 +247,27 @@ describe('双机实时联机同步会话 (duel-live-sync)', () => {
     expect(writes.at(-1)?.hockey?.mx).toBe(0.77)
     expect(channel.close).toHaveBeenCalledOnce()
     session.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  test('切到后台后不发送心跳或续期，回到前台立即重新同步', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const { session, channel, writes } = direct('neon-air-hockey')
+    await vi.advanceTimersByTimeAsync(500)
+    channel.onopen()
+    await vi.advanceTimersByTimeAsync(10)
+    const count = writes.length
+    visibility.mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(channel.send).not.toHaveBeenCalled()
+    expect(writes).toHaveLength(count)
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(writes.length).toBeGreaterThan(count)
+    session.stop()
+    document.dispatchEvent(new Event('visibilitychange'))
     expect(vi.getTimerCount()).toBe(0)
   })
 
