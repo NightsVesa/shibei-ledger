@@ -108,6 +108,13 @@
   let powerupCooldown = 6.5;
   const sparks = [];
   const rings = [];
+  const MAX_SPARKS = 140;
+  const MAX_RINGS = 24;
+  const WALL_FX_COOLDOWN = 0.045;
+  const HIT_FX_COOLDOWN = 0.045;
+  let simTime = 0;
+  let lastWallFxTime = -1;
+  let lastHitFxTime = -1;
 
   const keys = {
     w: false, a: false, s: false, d: false,
@@ -128,6 +135,28 @@
 
   function clamp01(v) {
     return Math.max(0, Math.min(1, v));
+  }
+
+  function reflectBetween(value, minVal, maxVal) {
+    const span = maxVal - minVal;
+    if (!Number.isFinite(value) || span <= 1) return (minVal + maxVal) * 0.5;
+    const period = span * 2;
+    let rel = (value - minVal) % period;
+    if (rel < 0) rel += period;
+    return rel <= span ? minVal + rel : maxVal - (rel - span);
+  }
+
+  function getRinkBounds() {
+    return {
+      minX: PAD + PUCK_R,
+      maxX: W - PAD - PUCK_R,
+      minY: PAD + PUCK_R,
+      maxY: H - PAD - PUCK_R,
+    };
+  }
+
+  function isInGoalX(x, goalHalf) {
+    return Math.abs(x - W * 0.5) < goalHalf - PUCK_R * 0.25;
   }
 
   function resize() {
@@ -201,10 +230,32 @@
         maxLife: 0.5,
       });
     }
+    if (sparks.length > MAX_SPARKS) {
+      sparks.splice(0, sparks.length - MAX_SPARKS);
+    }
   }
 
   function spawnRing(x, y, color, maxR) {
     rings.push({ x, y, color, r: 8, maxR: maxR || 55, life: 0.32, maxLife: 0.32 });
+    if (rings.length > MAX_RINGS) {
+      rings.splice(0, rings.length - MAX_RINGS);
+    }
+  }
+
+  function triggerWallFx(x, y, color) {
+    if (simTime - lastWallFxTime < WALL_FX_COOLDOWN) return;
+    lastWallFxTime = simTime;
+    audio.playWall();
+    spawnSparks(x, y, color, 5, 0.5);
+  }
+
+  function triggerHitFx(x, y, color, power) {
+    if (simTime - lastHitFxTime < HIT_FX_COOLDOWN) return;
+    lastHitFxTime = simTime;
+    audio.playHit(power);
+    spawnSparks(x, y, color, 8 + Math.round(power * 10), 0.7 + power * 0.6);
+    spawnRing(x, y, color, 34 + power * 36);
+    if (power > 0.75) shakeTimer = Math.max(shakeTimer, 0.12);
   }
 
   function resetPositions(serveTo) {
@@ -350,6 +401,9 @@
     }
     goalFlash.alpha = shakeTimer = 0;
     sparks.length = rings.length = 0;
+    simTime = 0;
+    lastWallFxTime = -1;
+    lastHitFxTime = -1;
     rinkDirty = true;
     matchOver = false;
     p1Score = 0;
@@ -544,23 +598,38 @@
 
     const puckInTop = puck.y < H * 0.52;
     const comingUp = puck.vy < -15;
+    const cornerZone = p2.r + PUCK_R + 14;
+    const inTopCorner =
+      puck.y < PAD + cornerZone &&
+      (puck.x < PAD + cornerZone || puck.x > W - PAD - cornerZone);
 
-    if (puckInTop) {
+    if (inTopCorner) {
+      // 球位于顶角时先留出绕行间隙，从内侧把球拨出角落，避免把球挤死在墙角
+      const fromLeft = puck.x < W * 0.5;
+      const clearOffset = p2.r + PUCK_R + 18;
+      if (p2.y > puck.y + 8 && Math.abs(p2.x - puck.x) < clearOffset) {
+        targetX = fromLeft ? PAD + clearOffset + 12 : W - PAD - clearOffset - 12;
+        targetY = PAD + p2.r + 12;
+      } else {
+        targetX = puck.x + (fromLeft ? 10 : -10);
+        targetY = Math.min(H * 0.5 - p2.r - 4, puck.y + 12);
+      }
+    } else if (puckInTop) {
       if (puck.y >= p2.y - 6) {
         targetX = puck.x + Math.sin(performance.now() * 0.004) * prof.error;
         targetY = Math.min(H * 0.5 - p2.r - 4, puck.y + 8);
       } else {
-        targetX = puck.x + (puck.x < W * 0.5 ? 42 : -42);
+        const clearX = p2.r + PUCK_R + 14;
+        targetX = puck.x + (puck.x < W * 0.5 ? clearX : -clearX);
         targetY = Math.max(PAD + p2.r + 6, puck.y - 24);
       }
     } else if (comingUp) {
       const timeToReach = Math.max(0, (puck.y - (PAD + p2.r + 42)) / Math.max(40, -puck.vy));
-      let predX = puck.x + puck.vx * timeToReach * prof.attackAggro;
-      while (predX < PAD || predX > W - PAD) {
-        if (predX < PAD) predX = PAD + (PAD - predX);
-        if (predX > W - PAD) predX = (W - PAD) - (predX - (W - PAD));
-      }
-      targetX = predX;
+      targetX = reflectBetween(
+        puck.x + puck.vx * timeToReach * prof.attackAggro,
+        PAD + PUCK_R,
+        W - PAD - PUCK_R,
+      );
       targetY = PAD + p2.r + 36;
     } else {
       targetX = W * 0.5 + (puck.x - W * 0.5) * 0.38;
@@ -580,16 +649,135 @@
   }
 
   // ===== Physics Step (Solo AI & Online Host) =====
-  function collideMallet(m, who) {
+  function resolveWallPinchEscape(m, otherMallet, minDist, maxSpd, pinched) {
+    const bounds = getRinkBounds();
+    const escapeDist = minDist + 1.5;
+    const candidates = [];
+
+    function addCandidate(cx, cy) {
+      if (cx < bounds.minX - 0.01 || cx > bounds.maxX + 0.01) return;
+      if (cy < bounds.minY - 0.01 || cy > bounds.maxY + 0.01) return;
+      const clampedX = Math.max(bounds.minX, Math.min(bounds.maxX, cx));
+      const clampedY = Math.max(bounds.minY, Math.min(bounds.maxY, cy));
+      if (Math.hypot(clampedX - m.x, clampedY - m.y) < minDist + 0.2) return;
+      const overlapsOther = otherMallet
+        ? Math.hypot(clampedX - otherMallet.x, clampedY - otherMallet.y) < otherMallet.r + PUCK_R
+        : false;
+      const moveDist = Math.hypot(clampedX - puck.x, clampedY - puck.y);
+      const mSpeed = Math.hypot(m.vx, m.vy);
+      const intoMalletMove =
+        mSpeed > 20
+          ? Math.max(0, ((clampedX - m.x) * m.vx + (clampedY - m.y) * m.vy) / (escapeDist * mSpeed))
+          : 0;
+      candidates.push({
+        x: clampedX,
+        y: clampedY,
+        score: moveDist + intoMalletMove * 28 + (overlapsOther ? 1000 : 0),
+      });
+    }
+
+    if (pinched.left || pinched.right) {
+      const wallX = pinched.left ? bounds.minX : bounds.maxX;
+      const ddx = wallX - m.x;
+      const remSq = escapeDist * escapeDist - ddx * ddx;
+      if (remSq >= 0) {
+        const offY = Math.sqrt(remSq);
+        addCandidate(wallX, m.y - offY);
+        addCandidate(wallX, m.y + offY);
+      }
+    }
+
+    if (pinched.top || pinched.bottom) {
+      const wallY = pinched.top ? bounds.minY : bounds.maxY;
+      const ddy = wallY - m.y;
+      const remSq = escapeDist * escapeDist - ddy * ddy;
+      if (remSq >= 0) {
+        const offX = Math.sqrt(remSq);
+        addCandidate(m.x - offX, wallY);
+        addCandidate(m.x + offX, wallY);
+      }
+    }
+
+    const toCenterX = W * 0.5 - m.x;
+    const toCenterY = H * 0.5 - m.y;
+    const toCenterLen = Math.hypot(toCenterX, toCenterY);
+    if (toCenterLen > 1e-4) {
+      addCandidate(
+        m.x + (toCenterX / toCenterLen) * escapeDist,
+        m.y + (toCenterY / toCenterLen) * escapeDist,
+      );
+    }
+
+    if (pinched.left) addCandidate(m.x + escapeDist, m.y);
+    if (pinched.right) addCandidate(m.x - escapeDist, m.y);
+    if (pinched.top) addCandidate(m.x, m.y + escapeDist);
+    if (pinched.bottom) addCandidate(m.x, m.y - escapeDist);
+
+    let best = candidates[0];
+    for (let i = 1; i < candidates.length; i += 1) {
+      if (candidates[i].score < best.score) best = candidates[i];
+    }
+
+    if (best) {
+      puck.x = best.x;
+      puck.y = best.y;
+    } else {
+      // 极端窄屏兜底：直接弹向球场中心方向
+      const fx = toCenterLen > 1e-4 ? toCenterX / toCenterLen : 0;
+      const fy = toCenterLen > 1e-4 ? toCenterY / toCenterLen : 1;
+      puck.x = Math.max(bounds.minX, Math.min(bounds.maxX, m.x + fx * escapeDist));
+      puck.y = Math.max(bounds.minY, Math.min(bounds.maxY, m.y + fy * escapeDist));
+    }
+
+    const escDx = puck.x - m.x;
+    const escDy = puck.y - m.y;
+    const escLen = Math.hypot(escDx, escDy) || 1;
+    let evx = escDx / escLen;
+    let evy = escDy / escLen;
+
+    const minWallNormal = 0.28;
+    if (pinched.left && evx < minWallNormal) evx = minWallNormal;
+    if (pinched.right && evx > -minWallNormal) evx = -minWallNormal;
+    if (pinched.top && evy < minWallNormal) evy = minWallNormal;
+    if (pinched.bottom && evy > -minWallNormal) evy = -minWallNormal;
+
+    const evLen = Math.hypot(evx, evy) || 1;
+    evx /= evLen;
+    evy /= evLen;
+
+    const curSpd = Math.hypot(puck.vx, puck.vy);
+    const mSpd = Math.hypot(m.vx, m.vy);
+    const escSpd = Math.max(260, Math.min(maxSpd, Math.max(curSpd, 260 + mSpd * 0.45)));
+    puck.vx = evx * escSpd;
+    puck.vy = evy * escSpd;
+  }
+
+  function collideMallet(m, who, otherMallet, p1GoalHalf, p2GoalHalf) {
     const dx = puck.x - m.x;
     const dy = puck.y - m.y;
     const minDist = m.r + PUCK_R;
     const distSq = dx * dx + dy * dy;
-    if (distSq >= minDist * minDist || distSq === 0) return;
+    if (distSq >= minDist * minDist) return false;
 
-    const dist = Math.sqrt(distSq);
-    const nx = dx / dist;
-    const ny = dy / dist;
+    let dist = Math.sqrt(distSq);
+    let nx;
+    let ny;
+    if (dist < 1e-4) {
+      const cx = W * 0.5 - m.x;
+      const cy = H * 0.5 - m.y;
+      const cLen = Math.hypot(cx, cy);
+      if (cLen > 1e-4) {
+        nx = cx / cLen;
+        ny = cy / cLen;
+      } else {
+        nx = 0;
+        ny = who === 'p1' ? -1 : 1;
+      }
+      dist = 0;
+    } else {
+      nx = dx / dist;
+      ny = dy / dist;
+    }
 
     const overlap = minDist - dist;
     puck.x += nx * (overlap + 0.8);
@@ -609,9 +797,38 @@
       puck.vy += ny * 160 + m.vy * 0.45;
     }
 
-    const spd = Math.hypot(puck.vx, puck.vy);
     const maxSpd = puck.turboTimer > 0 ? 1280 : 1020;
     const minSpd = 210;
+
+    // 检测球拍与墙面/角落夹球：若推离后触墙且回弹夹紧仍与球拍重叠，则沿空闲方向弹出
+    const bounds = getRinkBounds();
+    const pinched = { left: false, right: false, top: false, bottom: false };
+    if (puck.x < bounds.minX) {
+      puck.x = bounds.minX;
+      pinched.left = true;
+    } else if (puck.x > bounds.maxX) {
+      puck.x = bounds.maxX;
+      pinched.right = true;
+    }
+    if (puck.y < bounds.minY && !isInGoalX(puck.x, p2GoalHalf)) {
+      puck.y = bounds.minY;
+      pinched.top = true;
+    } else if (puck.y > bounds.maxY && !isInGoalX(puck.x, p1GoalHalf)) {
+      puck.y = bounds.maxY;
+      pinched.bottom = true;
+    }
+
+    const hitAnyWall = pinched.left || pinched.right || pinched.top || pinched.bottom;
+    if (hitAnyWall && Math.hypot(puck.x - m.x, puck.y - m.y) < minDist - 0.25) {
+      resolveWallPinchEscape(m, otherMallet, minDist, maxSpd, pinched);
+    } else if (hitAnyWall) {
+      if (pinched.left && puck.vx < 0) puck.vx = Math.abs(puck.vx) * 0.94;
+      if (pinched.right && puck.vx > 0) puck.vx = -Math.abs(puck.vx) * 0.94;
+      if (pinched.top && puck.vy < 0) puck.vy = Math.abs(puck.vy) * 0.94;
+      if (pinched.bottom && puck.vy > 0) puck.vy = -Math.abs(puck.vy) * 0.94;
+    }
+
+    const spd = Math.hypot(puck.vx, puck.vy);
     if (spd < minSpd && spd > 0.1) {
       puck.vx = (puck.vx / spd) * minSpd;
       puck.vy = (puck.vy / spd) * minSpd;
@@ -626,10 +843,41 @@
     puck.lastHit = who;
     const color = who === 'p1' ? '#fb7185' : '#38bdf8';
     const power = Math.min(1, finalSpd / 900);
-    audio.playHit(power);
-    spawnSparks(m.x + nx * m.r, m.y + ny * m.r, color, 8 + Math.round(power * 10), 0.7 + power * 0.6);
-    spawnRing(m.x + nx * m.r, m.y + ny * m.r, color, 34 + power * 36);
-    if (power > 0.75) shakeTimer = Math.max(shakeTimer, 0.12);
+    triggerHitFx(m.x + nx * m.r, m.y + ny * m.r, color, power);
+    return true;
+  }
+
+  function resolveDualMalletPinch() {
+    const d1 = Math.hypot(puck.x - p1.x, puck.y - p1.y);
+    const d2 = Math.hypot(puck.x - p2.x, puck.y - p2.y);
+    const min1 = p1.r + PUCK_R;
+    const min2 = p2.r + PUCK_R;
+    if (d1 >= min1 - 0.25 || d2 >= min2 - 0.25) return false;
+
+    const bounds = getRinkBounds();
+    const midX = (p1.x + p2.x) * 0.5;
+    const midY = (p1.y + p2.y) * 0.5;
+    const need1 = min1 + 1.5;
+    const need2 = min2 + 1.5;
+    const off1 = Math.sqrt(Math.max(0, need1 * need1 - (midY - p1.y) * (midY - p1.y)));
+    const off2 = Math.sqrt(Math.max(0, need2 * need2 - (midY - p2.y) * (midY - p2.y)));
+
+    const rightX = Math.max(p1.x + off1, p2.x + off2);
+    const leftX = Math.min(p1.x - off1, p2.x - off2);
+    const canRight = rightX <= bounds.maxX;
+    const canLeft = leftX >= bounds.minX;
+
+    let dirX = Math.abs(puck.x - midX) < 1 ? (midX <= W * 0.5 ? 1 : -1) : Math.sign(puck.x - midX);
+    if (dirX > 0 && !canRight && canLeft) dirX = -1;
+    if (dirX < 0 && !canLeft && canRight) dirX = 1;
+
+    puck.x = dirX > 0 ? Math.min(bounds.maxX, rightX) : Math.max(bounds.minX, leftX);
+    puck.y = Math.max(bounds.minY, Math.min(bounds.maxY, midY));
+    const maxSpd = puck.turboTimer > 0 ? 1280 : 1020;
+    const spd = Math.max(260, Math.min(maxSpd, Math.hypot(puck.vx, puck.vy)));
+    puck.vx = dirX * spd;
+    puck.vy = (puck.y - midY) * 2;
+    return true;
   }
 
   function applyPowerup(pu) {
@@ -744,27 +992,33 @@
     const prevP1X = p1.x, prevP1Y = p1.y;
     const prevP2X = p2.x, prevP2Y = p2.y;
     const lerp = Math.min(1, dt * 30);
-    p1.x += (p1.tx - p1.x) * lerp;
-    p1.y += (p1.ty - p1.y) * lerp;
-    p2.x += (p2.tx - p2.x) * lerp;
-    p2.y += (p2.ty - p2.y) * lerp;
-    p1.vx = (p1.x - prevP1X) / Math.max(0.001, dt);
-    p1.vy = (p1.y - prevP1Y) / Math.max(0.001, dt);
-    p2.vx = (p2.x - prevP2X) / Math.max(0.001, dt);
-    p2.vy = (p2.y - prevP2Y) / Math.max(0.001, dt);
+    const endP1X = prevP1X + (p1.tx - prevP1X) * lerp;
+    const endP1Y = prevP1Y + (p1.ty - prevP1Y) * lerp;
+    const endP2X = prevP2X + (p2.tx - prevP2X) * lerp;
+    const endP2Y = prevP2Y + (p2.ty - prevP2Y) * lerp;
+    p1.vx = (endP1X - prevP1X) / Math.max(0.001, dt);
+    p1.vy = (endP1Y - prevP1Y) / Math.max(0.001, dt);
+    p2.vx = (endP2X - prevP2X) / Math.max(0.001, dt);
+    p2.vy = (endP2Y - prevP2Y) / Math.max(0.001, dt);
 
     if (matchOver) {
+      p1.x = endP1X; p1.y = endP1Y;
+      p2.x = endP2X; p2.y = endP2Y;
       updateFx(dt);
       return;
     }
 
     if (waitingForPeer) {
+      p1.x = endP1X; p1.y = endP1Y;
+      p2.x = endP2X; p2.y = endP2Y;
       updateFx(dt);
       emitHostSnapshot(false);
       return;
     }
 
     if (pauseTimer > 0) {
+      p1.x = endP1X; p1.y = endP1Y;
+      p2.x = endP2X; p2.y = endP2Y;
       pauseTimer = Math.max(0, pauseTimer - dt);
       updateFx(dt);
       if (isHost) emitHostSnapshot(false);
@@ -799,6 +1053,13 @@
     const p2GoalHalf = (p2.wideGoalTimer > 0 ? BASE_GOAL_W * 1.36 : BASE_GOAL_W) * 0.5;
 
     for (let s = 0; s < subSteps; s += 1) {
+      const frac = (s + 1) / subSteps;
+      p1.x = prevP1X + (endP1X - prevP1X) * frac;
+      p1.y = prevP1Y + (endP1Y - prevP1Y) * frac;
+      p2.x = prevP2X + (endP2X - prevP2X) * frac;
+      p2.y = prevP2Y + (endP2Y - prevP2Y) * frac;
+      simTime += subDt;
+
       puck.x += puck.vx * subDt;
       puck.y += puck.vy * subDt;
       puck.vx *= 0.9992;
@@ -807,16 +1068,14 @@
       if (puck.x - PUCK_R < PAD) {
         puck.x = PAD + PUCK_R;
         puck.vx = Math.abs(puck.vx) * 0.94;
-        audio.playWall();
-        spawnSparks(PAD, puck.y, '#94a3b8', 5, 0.5);
+        triggerWallFx(PAD, puck.y, '#94a3b8');
       } else if (puck.x + PUCK_R > W - PAD) {
         puck.x = W - PAD - PUCK_R;
         puck.vx = -Math.abs(puck.vx) * 0.94;
-        audio.playWall();
-        spawnSparks(W - PAD, puck.y, '#94a3b8', 5, 0.5);
+        triggerWallFx(W - PAD, puck.y, '#94a3b8');
       }
 
-      const inP2Goal = Math.abs(puck.x - W * 0.5) < p2GoalHalf - PUCK_R * 0.25;
+      const inP2Goal = isInGoalX(puck.x, p2GoalHalf);
       if (puck.y - PUCK_R < PAD) {
         if (inP2Goal) {
           if (puck.y < PAD - PUCK_R * 0.5) {
@@ -826,12 +1085,11 @@
         } else {
           puck.y = PAD + PUCK_R;
           puck.vy = Math.abs(puck.vy) * 0.94;
-          audio.playWall();
-          spawnSparks(puck.x, PAD, '#38bdf8', 5, 0.5);
+          triggerWallFx(puck.x, PAD, '#38bdf8');
         }
       }
 
-      const inP1Goal = Math.abs(puck.x - W * 0.5) < p1GoalHalf - PUCK_R * 0.25;
+      const inP1Goal = isInGoalX(puck.x, p1GoalHalf);
       if (puck.y + PUCK_R > H - PAD) {
         if (inP1Goal) {
           if (puck.y > H - PAD + PUCK_R * 0.5) {
@@ -841,13 +1099,25 @@
         } else {
           puck.y = H - PAD - PUCK_R;
           puck.vy = -Math.abs(puck.vy) * 0.94;
-          audio.playWall();
-          spawnSparks(puck.x, H - PAD, '#fb7185', 5, 0.5);
+          triggerWallFx(puck.x, H - PAD, '#fb7185');
         }
       }
 
-      collideMallet(p1, 'p1');
-      collideMallet(p2, 'p2');
+      collideMallet(p1, 'p1', p2, p1GoalHalf, p2GoalHalf);
+      collideMallet(p2, 'p2', p1, p1GoalHalf, p2GoalHalf);
+      resolveDualMalletPinch();
+
+      if (
+        !Number.isFinite(puck.x) ||
+        !Number.isFinite(puck.y) ||
+        !Number.isFinite(puck.vx) ||
+        !Number.isFinite(puck.vy)
+      ) {
+        puck.x = W * 0.5;
+        puck.y = H * 0.5;
+        puck.vx = 0;
+        puck.vy = 0;
+      }
 
       if (activePowerup) {
         const pdx = puck.x - activePowerup.x;
@@ -1335,6 +1605,26 @@
   });
 
   window.addEventListener('resize', resize);
+
+  // Expose minimal test/debug handle for automated physics verification
+  global.__NEON_AIR_HOCKEY_DEBUG__ = {
+    getState() {
+      return {
+        W, H, PAD, PUCK_R, BASE_MALLET_R, BASE_GOAL_W,
+        p1, p2, puck,
+        sparks, rings,
+        get p1Score() { return p1Score; },
+        get p2Score() { return p2Score; },
+        get pauseTimer() { return pauseTimer; },
+        set pauseTimer(v) { pauseTimer = v; },
+        get matchOver() { return matchOver; },
+      };
+    },
+    step,
+    updateAI,
+    reflectBetween,
+    startMatch,
+  };
 
   // Boot
   startMatch();
