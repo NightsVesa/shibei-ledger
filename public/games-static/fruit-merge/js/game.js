@@ -440,6 +440,14 @@
   }
 
   // ===== Physics Jar Instance (reused for Solo, P1, P2) =====
+  function jarGeometry(width, height, compact) {
+    const fit = compact ? Math.min(width / 430, height / 375) : Math.min(width / 375, height / 560);
+    const scale = Math.max(0.42, Math.min(1.12, fit));
+    const spawnY = Math.max(24, FRUITS[4].r * scale + 8);
+    const dangerY = spawnY + FRUITS[3].r * scale + (compact ? 18 : 28);
+    return { scale, spawnY, dangerY };
+  }
+
   class FruitJar {
     constructor(canvas, options) {
       this.canvas = canvas;
@@ -510,12 +518,7 @@
       this.canvas.height = Math.round(rect.height * dpr);
       this.w = rect.width;
       this.h = rect.height;
-      this.scale = this.compact
-        ? Math.min(this.w / 430, this.h / 375)
-        : Math.min(this.w / 375, this.h / 560);
-      this.scale = Math.max(0.42, Math.min(1.12, this.scale));
-      this.spawnY = Math.max(24, this.radiusFor(4) + 8);
-      this.dangerY = this.spawnY + this.radiusFor(3) + (this.compact ? 18 : 28);
+      Object.assign(this, jarGeometry(this.w, this.h, this.compact));
       this.aimX = Math.max(30, Math.min(this.w - 30, this.aimX));
 
       // 烘焙静态竖纹背景层，渲染循环每帧仅需 1 次 drawImage
@@ -645,14 +648,17 @@
       return {
         kind: 'fruit-merge',
         seq,
-        balls: this.balls.slice(0, 75).map((b) => ({
+        jar: { width: this.w, height: this.h },
+        balls: this.balls.slice(0, 80).map((b) => ({
           x: Number((b.x / Math.max(1, this.w)).toFixed(3)),
           y: Number((b.y / Math.max(1, this.h)).toFixed(3)),
           t: b.tier,
           ...(b.garbage ? { g: true } : {}),
         })),
-        aimX: Number((this.aimX / Math.max(1, this.w)).toFixed(3)),
-        curTier: this.currentTier,
+        ...(!roundOver && !this.dead && this.cooldown <= 0.1 ? {
+          aimX: Number((this.aimX / Math.max(1, this.w)).toFixed(3)),
+          curTier: this.currentTier,
+        } : {}),
         danger: this.dangerTimer > 0.35,
       };
     }
@@ -1128,17 +1134,9 @@
       this.w = 360;
       this.h = 220;
       this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-      this.scale = 0.6;
-      this.spawnY = 22;
-      this.dangerY = 50;
       this.snapshot = null;
       this.shakeTimer = 0;
       this.resize();
-    }
-
-    radiusFor(tier) {
-      const base = FRUITS[Math.min(Math.max(0, tier), FRUITS.length - 1)].r;
-      return base * this.scale;
     }
 
     resize() {
@@ -1149,14 +1147,11 @@
       this.canvas.height = Math.round(rect.height * this.dpr);
       this.w = rect.width;
       this.h = rect.height;
-      this.scale = Math.max(0.32, Math.min(0.88, Math.min(this.w / 430, this.h / 375)));
-      this.spawnY = Math.max(16, this.radiusFor(4) + 5);
-      this.dangerY = this.spawnY + this.radiusFor(3) + 12;
       this.render();
     }
 
     applySnapshot(board) {
-      if (!board) return;
+      if (board?.kind !== 'fruit-merge' || board.seq <= (this.snapshot?.seq || 0)) return;
       this.snapshot = board;
       this.render();
     }
@@ -1169,6 +1164,7 @@
     step(dt) {
       if (this.shakeTimer > 0) {
         this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+        this.render();
       }
     }
 
@@ -1178,7 +1174,21 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, this.w, this.h);
 
+      const snap = this.snapshot;
+      if (!snap?.jar) return;
+      const { width, height } = snap.jar;
+      const { scale, spawnY, dangerY } = jarGeometry(width, height, true);
+      const radiusFor = (tier) => FRUITS[Math.min(tier, FRUITS.length - 1)].r * scale;
+      // 以对手果罐为坐标系，等比缩放到观战窗口，避免不同屏幕比例拉开已接触的水果。
+      const fit = Math.min(this.w / width, this.h / height);
       ctx.save();
+      ctx.translate((this.w - width * fit) / 2, (this.h - height * fit) / 2);
+      ctx.scale(fit, fit);
+      ctx.beginPath();
+      ctx.rect(0, 0, width, height);
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(59, 130, 246, 0.24)';
+      ctx.strokeRect(0, 0, width, height);
       if (this.shakeTimer > 0) {
         const amp = this.shakeTimer * 12;
         ctx.translate((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp);
@@ -1188,50 +1198,44 @@
       ctx.strokeStyle = 'rgba(59, 130, 246, 0.08)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      for (let gx = 40; gx < this.w; gx += 40) {
+      for (let gx = 40; gx < width; gx += 40) {
         ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, this.h);
+        ctx.lineTo(gx, height);
       }
       ctx.stroke();
 
-      const snap = this.snapshot;
-      const isDanger = Boolean(snap && snap.danger);
+      const isDanger = Boolean(snap.danger);
       ctx.save();
       ctx.setLineDash([6, 5]);
       ctx.lineWidth = isDanger ? 2.4 : 1.4;
       ctx.strokeStyle = isDanger ? 'rgba(239, 68, 68, 0.82)' : 'rgba(239, 68, 68, 0.28)';
       ctx.beginPath();
-      ctx.moveTo(8, this.dangerY);
-      ctx.lineTo(this.w - 8, this.dangerY);
+      ctx.moveTo(8, dangerY);
+      ctx.lineTo(width - 8, dangerY);
       ctx.stroke();
       ctx.restore();
 
-      if (!snap) {
-        ctx.restore();
-        return;
-      }
-
       if (typeof snap.aimX === 'number' && typeof snap.curTier === 'number') {
-        const ax = Math.max(12, Math.min(this.w - 12, snap.aimX * this.w));
-        const r = this.radiusFor(snap.curTier);
+        const r = radiusFor(snap.curTier);
+        const ax = Math.max(r + 4, Math.min(width - r - 4, snap.aimX * width));
         ctx.save();
         ctx.setLineDash([3, 4]);
         ctx.strokeStyle = 'rgba(59, 130, 246, 0.32)';
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(ax, this.spawnY + r);
-        ctx.lineTo(ax, this.h - 4);
+        ctx.moveTo(ax, spawnY + r);
+        ctx.lineTo(ax, height - 4);
         ctx.stroke();
         ctx.restore();
-        drawFruitBody(ctx, ax, this.spawnY, r, snap.curTier, 1, false, 0, dpr);
+        drawFruitBody(ctx, ax, spawnY, r, snap.curTier, 1, false, 0, dpr);
       }
 
       const balls = Array.isArray(snap.balls) ? snap.balls : [];
       for (let i = 0; i < balls.length; i += 1) {
         const b = balls[i];
-        const r = this.radiusFor(b.t);
-        const x = Math.max(r, Math.min(this.w - r, b.x * this.w));
-        const y = Math.max(r, Math.min(this.h - r, b.y * this.h));
+        const r = radiusFor(b.t);
+        const x = b.x * width;
+        const y = b.y * height;
         drawFruitBody(ctx, x, y, r, b.t, 1, Boolean(b.g), 0, dpr);
       }
 
@@ -1677,10 +1681,7 @@
         }
       }
       if (p1Jar) p1Jar.render();
-      if (remoteMirror) {
-        remoteMirror.step(dt);
-        remoteMirror.render();
-      }
+      if (remoteMirror) remoteMirror.step(dt);
     } else if (soloJar) {
       if (!roundOver) {
         if (currentMode === 'duel-seed') {

@@ -8,7 +8,7 @@ export const GAME_ASSET_MANIFEST: Readonly<Record<string, readonly string[]>> = 
     '/games-static/_shared/arcade-kit.js?v=3',
     '/games-static/fruit-merge/index.html',
     '/games-static/fruit-merge/css/style.css?v=3',
-    '/games-static/fruit-merge/js/game.js?v=5',
+    '/games-static/fruit-merge/js/game.js?v=6',
   ],
   'sheep-stack': [
     '/games-static/_shared/arcade-kit.js?v=3',

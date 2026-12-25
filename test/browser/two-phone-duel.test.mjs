@@ -194,7 +194,7 @@ function createInMemoryDuelBackend() {
 
 async function openPhone(browser, backend, memberId, tag) {
   const contextOptions = {
-    viewport: { width: 390, height: 844 },
+    viewport: memberId === MEMBER_A ? { width: 390, height: 844 } : { width: 430, height: 900 },
     isMobile: true,
     hasTouch: true,
     serviceWorkers: 'block',
@@ -332,6 +332,29 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
     const fBoxA = await fruitCanvasA.boundingBox()
     const fBoxB = await fruitCanvasB.boundingBox()
     assert.ok(fBoxA && fBoxA.width > 150 && fBoxB && fBoxB.width > 150)
+
+    // 空罐上红色虚线的位置应当按发送端长宽比等比缩放并居中。
+    const dangerLine = (locator) => locator.evaluate((canvas) => {
+      const { width, height } = canvas
+      const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data
+      for (let y = 0; y < height; y++) {
+        let red = 0
+        for (let x = 0; x < width; x++) {
+          const i = 4 * (y * width + x)
+          if (pixels[i] > 210 && pixels[i + 1] < 100 && pixels[i + 3] > 12) red++
+        }
+        if (red > width / 5) return { width, height, y }
+      }
+      return null
+    })
+    const source = await dangerLine(fruitCanvasA)
+    assert.ok(source)
+    await expect.poll(async () => {
+      const mirror = await dangerLine(fruitFrameB.locator('#p2-canvas'))
+      if (!mirror) return Infinity
+      const fit = Math.min(mirror.width / source.width, mirror.height / source.height)
+      return Math.abs(mirror.y - ((mirror.height - source.height * fit) / 2 + source.y * fit))
+    }).toBeLessThan(3)
 
     for (let i = 0; i < 6; i += 1) {
       await phoneA.page.mouse.click(fBoxA.x + fBoxA.width * (0.42 + (i % 3) * 0.08), fBoxA.y + 50)

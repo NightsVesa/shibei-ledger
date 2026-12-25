@@ -648,6 +648,7 @@ export interface GameDuelLiveFruitBall {
 export interface GameDuelLiveBoardSnapshot {
   kind: 'fruit-merge' | 'sheep-stack'
   seq: number
+  jar?: { width: number; height: number }
   balls?: GameDuelLiveFruitBall[]
   aimX?: number
   curTier?: number

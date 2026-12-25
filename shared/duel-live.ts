@@ -68,6 +68,10 @@ const duelLiveFruitBallSchema = z.object({
 export const duelLiveBoardSchema = z.object({
   kind: z.enum(['fruit-merge', 'sheep-stack']),
   seq: z.number().int().min(0).max(10_000_000),
+  jar: z.object({
+    width: z.number().min(10).max(8192),
+    height: z.number().min(10).max(8192),
+  }).optional(),
   balls: z.array(duelLiveFruitBallSchema).max(80).optional(),
   aimX: finiteCoord.optional(),
   curTier: z.number().int().min(0).max(12).optional(),
