@@ -66,6 +66,8 @@ const duelLoading = ref(false)
 const sendingChallenge = ref(false)
 const duelConnection = ref<DuelConnectionInfo>({ transport: 'connecting', peerOnline: false })
 const lastRemoteLiveState = ref<GameDuelSideLiveState | null>(null)
+const liveLocalScore = ref<number | null>(null)
+const liveRemoteScore = ref<number | null>(null)
 let duelPollTimer: ReturnType<typeof setInterval> | null = null
 let liveSession: DuelLiveSession | null = null
 
@@ -132,8 +134,11 @@ const duelBannerText = computed(() => {
     const verdict = duel.isDraw || !duel.winnerName ? '双方打成平手' : `${duel.winnerName} 获胜`
     return `${duel.challengerName} ${duel.challengerScore ?? 0} : ${duel.opponentScore ?? 0} ${duel.opponentName} · ${verdict}`
   }
-  const cVal = duel.challengerScore ?? duel.liveState?.challenger?.score ?? null
-  const oVal = duel.opponentScore ?? duel.liveState?.opponent?.score ?? null
+  const isOpp = duelRole.value === 'opponent'
+  const cLive = isOpp ? liveRemoteScore.value : liveLocalScore.value
+  const oLive = isOpp ? liveLocalScore.value : liveRemoteScore.value
+  const cVal = duel.challengerScore ?? cLive ?? duel.liveState?.challenger?.score ?? null
+  const oVal = duel.opponentScore ?? oLive ?? duel.liveState?.opponent?.score ?? null
   const cText = cVal !== null ? `${cVal}分` : '激战中'
   const oText = oVal !== null ? `${oVal}分` : '激战中'
   return `${duel.challengerName}(${cText}) VS ${duel.opponentName}(${oText})`
@@ -190,6 +195,8 @@ function stopLiveSession(): void {
     liveSession = null
   }
   lastRemoteLiveState.value = null
+  liveLocalScore.value = null
+  liveRemoteScore.value = null
   duelConnection.value = { transport: 'connecting', peerOnline: false }
 }
 
@@ -278,6 +285,7 @@ function startLiveSessionIfNeeded(): void {
     onRemoteState: (remote, latestDuel) => {
       activeDuel.value = latestDuel
       lastRemoteLiveState.value = remote
+      liveRemoteScore.value = remote.score
       postToGame('duel-remote-state', {
         score: remote.score,
         progress: remote.progress,
@@ -297,6 +305,9 @@ function startLiveSessionIfNeeded(): void {
     },
     onRtcMessage: (packet) => {
       if (packet._kind === 'live-state') {
+        if (typeof packet.score === 'number') {
+          liveRemoteScore.value = packet.score
+        }
         postToGame('duel-remote-state', packet)
         return
       }
@@ -570,6 +581,9 @@ function handleWindowMessage(event: MessageEvent): void {
       statusRaw === 'overflow'
         ? statusRaw
         : undefined
+    if (typeof p.score === 'number') {
+      liveLocalScore.value = p.score
+    }
     const board =
       p.board && typeof p.board === 'object'
         ? (p.board as GameDuelLiveBoardSnapshot)

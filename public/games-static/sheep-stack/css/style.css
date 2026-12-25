@@ -454,6 +454,41 @@ body {
   transform: rotate(180deg);
 }
 
+.duel-half.spectator-half {
+  flex: 0.84;
+  pointer-events: none;
+  transform: none;
+}
+
+.duel-half.player-half {
+  flex: 1.16;
+}
+
+.duel-dock {
+  grid-template-columns: repeat(7, 1fr);
+  padding: 4px 6px 5px;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.duel-dock .dock-slot {
+  aspect-ratio: auto;
+  height: 36px;
+}
+
+.spectator-dock .dock-slot {
+  height: 28px;
+}
+
+.spectator-dock .dock-tile {
+  font-size: 15px;
+}
+
+.net-pill {
+  cursor: default;
+  font-size: 10px;
+}
+
 .half-top-meta {
   display: flex;
   align-items: center;
@@ -501,7 +536,7 @@ body {
 }
 
 .duel-dock {
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(7, 1fr);
   padding: 4px 6px 5px;
   gap: 4px;
   flex-shrink: 0;
@@ -514,6 +549,14 @@ body {
 
 .duel-dock .dock-tile {
   font-size: 18px;
+}
+
+.spectator-dock .dock-slot {
+  height: 28px;
+}
+
+.spectator-dock .dock-tile {
+  font-size: 15px;
 }
 
 .duel-divider {

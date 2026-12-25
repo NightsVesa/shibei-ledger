@@ -67,6 +67,8 @@
     p2NameLabel: document.getElementById('p2-name-label'),
     p1Remain: document.getElementById('p1-remain'),
     p2Remain: document.getElementById('p2-remain'),
+    p2StatusBadge: document.getElementById('p2-status-badge'),
+    duelNetPill: document.getElementById('duel-net-pill'),
     btnP1Shuffle: document.getElementById('btn-p1-shuffle'),
     btnP2Shuffle: document.getElementById('btn-p2-shuffle'),
     p1ShufCnt: document.getElementById('p1-shuf-cnt'),
@@ -102,7 +104,8 @@
   let elapsedSec = 0;
   let timerId = null;
   let lastShareCode = '';
-  let rivalLive = { score: 0, progress: 0, status: 'ready', finishedScore: null, peerOnline: false };
+  let rivalLive = { score: 0, progress: 0, status: 'ready', finishedScore: null, peerOnline: false, transport: 'connecting' };
+  let boardSeq = 0;
 
   let soloBoardState = null;
   let p1State = null;
@@ -346,6 +349,43 @@
 
     remainingCount() {
       return this.totalCount - this.clearedCount;
+    }
+
+    exportSnapshot(seq) {
+      const now = Date.now();
+      const removedIds = [];
+      const fogIds = [];
+      for (let i = 0; i < this.tiles.length; i += 1) {
+        const t = this.tiles[i];
+        if (t.status !== 'board') removedIds.push(t.id);
+        else if (t.fogUntil > now) fogIds.push(t.id);
+      }
+      return {
+        kind: 'sheep-stack',
+        seq,
+        removedIds,
+        fogIds,
+        dock: this.dock.map((t) => t.sym.id),
+      };
+    }
+
+    applyRemoteSnapshot(board) {
+      if (!board) return;
+      const removed = new Set(Array.isArray(board.removedIds) ? board.removedIds : []);
+      const fogged = new Set(Array.isArray(board.fogIds) ? board.fogIds : []);
+      const future = Date.now() + 60000;
+      for (let i = 0; i < this.tiles.length; i += 1) {
+        const t = this.tiles[i];
+        t.status = removed.has(t.id) ? 'cleared' : 'board';
+        t.fogUntil = fogged.has(t.id) ? future : 0;
+      }
+      const dockIds = Array.isArray(board.dock) ? board.dock : [];
+      this.dock = dockIds.slice(0, this.dockLimit).map((symId, idx) => ({
+        id: 9000 + idx,
+        sym: SYMBOLS.find((s) => s.id === symId) || SYMBOLS[0],
+      }));
+      this.clearedCount = Math.max(0, removed.size - this.dock.length);
+      this.render();
     }
 
     applyFogAttack(count) {
@@ -647,18 +687,21 @@
   }
 
   function pushOnlineRaceState(force, overrideStatus, finishedScore) {
-    if (currentMode !== 'duel-online' || !params.duelId || !soloBoardState) return;
-    const cleared = soloBoardState.clearedCount;
-    const total = Math.max(1, soloBoardState.totalCount);
+    const activeBoard = currentMode === 'duel-online' ? p1State : soloBoardState;
+    if (currentMode !== 'duel-online' || !params.duelId || !activeBoard) return;
+    const cleared = activeBoard.clearedCount;
+    const total = Math.max(1, activeBoard.totalCount);
     const pct = Math.round((cleared / total) * 100);
-    const remaining = soloBoardState.remainingCount();
+    const remaining = activeBoard.remainingCount();
     const status = overrideStatus || (remaining <= 9 ? 'danger' : 'playing');
+    boardSeq += 1;
     kit.postBridge(GAME_ID, 'duel-live-state', {
       score: cleared,
       progress: pct,
       remaining,
       status,
       ...(typeof finishedScore === 'number' ? { finishedScore } : {}),
+      board: activeBoard.exportSnapshot(boardSeq),
       immediate: Boolean(force),
     });
   }
@@ -706,13 +749,32 @@
   function syncDuelHud() {
     if (!p1State || !p2State) return;
     dom.p1Remain.textContent = String(p1State.remainingCount());
-    dom.p2Remain.textContent = String(p2State.remainingCount());
+    const rivalCleared = Math.max(p2State.clearedCount, rivalLive.score);
+    const rivalRemain = Math.max(0, p2State.totalCount - rivalCleared);
+    dom.p2Remain.textContent = String(rivalRemain);
     dom.divP1Cleared.textContent = String(p1State.clearedCount);
-    dom.divP2Cleared.textContent = String(p2State.clearedCount);
+    dom.divP2Cleared.textContent = String(rivalCleared);
     dom.p1ShufCnt.textContent = String(p1State.boosters.shuffle);
     dom.p2ShufCnt.textContent = String(p2State.boosters.shuffle);
     dom.btnP1Shuffle.disabled = p1State.boosters.shuffle <= 0;
-    dom.btnP2Shuffle.disabled = p2State.boosters.shuffle <= 0;
+    dom.btnP2Shuffle.disabled = true;
+
+    if (dom.p2StatusBadge) {
+      dom.p2StatusBadge.textContent =
+        rivalLive.status === 'finished'
+          ? '🏁 已清盘'
+          : rivalLive.status === 'overflow'
+            ? '💥 爆槽'
+            : rivalLive.status === 'danger'
+              ? '🔥 快清盘'
+              : rivalLive.peerOnline
+                ? '👀 实时观战'
+                : '📡 等待对手';
+    }
+    if (dom.duelNetPill) {
+      dom.duelNetPill.textContent =
+        rivalLive.transport === 'p2p' ? '⚡直连' : rivalLive.peerOnline ? '🌐联机' : '📡';
+    }
   }
 
   function renderStats(items) {
@@ -746,25 +808,85 @@
       currentMode = 'solo';
     }
 
-    // Solo / Online Two-Phone Race / Friend Seed PK（全部采用各自手机全屏牌桌）
+    if (currentMode === 'duel-online') {
+      // 双机上下分屏实时竞速：上方对手镜像牌桌与卡槽（直立只读），下方我方操控牌桌
+      dom.soloHud.classList.add('hidden');
+      dom.seedBanner.classList.add('hidden');
+      dom.soloStage.classList.add('hidden');
+      dom.soloTempRow.classList.add('hidden');
+      dom.soloDockWrap.classList.add('hidden');
+      dom.soloBoosters.classList.add('hidden');
+      dom.duelStage.classList.remove('hidden');
+
+      dom.p1NameLabel.textContent = `${params.p1} · 我方`;
+      dom.p2NameLabel.textContent = `👀 ${params.p2}`;
+      dom.divP1Name.textContent = params.p1;
+      dom.divP2Name.textContent = params.p2;
+      dom.p2Panel.classList.remove('face-flip');
+
+      const duelCfg = { triples: 12, symbolCount: 6, cols: 5, rows: 3, layers: 3 };
+      const templateTiles = generateLayout(duelCfg, kit.createRng(currentSeed));
+
+      p1State = new StackBoard({
+        boardEl: dom.p1Board,
+        dockEl: dom.p1Dock,
+        toastEl: dom.p1Toast,
+        dockLimit: 7,
+        cols: duelCfg.cols,
+        rows: duelCfg.rows,
+        tiles: cloneTiles(templateTiles),
+        rng: kit.createRng(currentSeed + 1),
+        boosters: { moveout: 0, undo: 0, shuffle: 1 },
+        onUpdate: () => {
+          syncDuelHud();
+          pushOnlineRaceState(true);
+        },
+        onCombo: () => {
+          if (params.duelId) {
+            kit.postBridge(GAME_ID, 'duel-attack', { kind: 'fog', power: 2 });
+            showToast(dom.p1Toast, `☁️ 向 ${params.p2} 释放云雾干扰！`);
+          }
+        },
+        onWin: () => finishSolo(true),
+        onLose: () => finishSolo(false),
+      });
+
+      p2State = new StackBoard({
+        boardEl: dom.p2Board,
+        dockEl: dom.p2Dock,
+        toastEl: dom.p2Toast,
+        dockLimit: 7,
+        cols: duelCfg.cols,
+        rows: duelCfg.rows,
+        tiles: cloneTiles(templateTiles),
+        rng: kit.createRng(currentSeed + 2),
+        boosters: { moveout: 0, undo: 0, shuffle: 0 },
+      });
+
+      syncDuelHud();
+      pushOnlineRaceState(true, 'playing');
+      startClock();
+      return;
+    }
+
+    // Solo / Friend Seed PK（全屏单桌）
     dom.duelStage.classList.add('hidden');
     dom.soloHud.classList.remove('hidden');
     dom.soloStage.classList.remove('hidden');
     dom.soloDockWrap.classList.remove('hidden');
     dom.soloBoosters.classList.remove('hidden');
 
-    const isOnline = currentMode === 'duel-online';
-    const isRace = isDuelRaceMode();
+    const isRace = currentMode === 'duel-seed';
     dom.seedBanner.classList.toggle('hidden', !isRace);
-    dom.btnModeDuel.classList.toggle('hidden', isOnline);
-    dom.btnRestart.classList.toggle('hidden', isOnline);
-    dom.btnSeedPk.classList.toggle('hidden', isOnline);
+    dom.btnModeDuel.classList.remove('hidden');
+    dom.btnRestart.classList.remove('hidden');
+    dom.btnSeedPk.classList.remove('hidden');
 
     const cfg = isRace
       ? { triples: 15, symbolCount: 6, cols: 5, rows: 5, layers: 4 }
       : levelConfigFor(soloLevel);
 
-    dom.hudLevelText.textContent = isOnline ? '双机竞速' : isRace ? '镜像 PK' : `第 ${soloLevel} 关`;
+    dom.hudLevelText.textContent = isRace ? '镜像 PK' : `第 ${soloLevel} 关`;
     const layoutSeed = isRace ? currentSeed : soloLevel * 9187 + 1337;
     const tiles = generateLayout(cfg, kit.createRng(layoutSeed));
 
@@ -780,18 +902,11 @@
       rng: kit.createRng(layoutSeed + 7),
       boosters: isRace ? { moveout: 1, undo: 1, shuffle: 1 } : { moveout: 2, undo: 2, shuffle: 2 },
       onUpdate: syncSoloHud,
-      onCombo: () => {
-        if (currentMode === 'duel-online' && params.duelId) {
-          kit.postBridge(GAME_ID, 'duel-attack', { kind: 'fog', power: 2 });
-          showToast(dom.soloToast, `☁️ 向 ${params.p2} 释放云雾干扰！`);
-        }
-      },
       onWin: () => finishSolo(true),
       onLose: () => finishSolo(false),
     });
 
     syncSoloHud();
-    if (isOnline) pushOnlineRaceState(true, 'playing');
     startClock();
   }
 
@@ -831,8 +946,9 @@
     roundOver = true;
     stopClock();
 
-    const cleared = soloBoardState ? soloBoardState.clearedCount : 0;
-    const total = soloBoardState ? soloBoardState.totalCount : 1;
+    const activeBoard = currentMode === 'duel-online' ? p1State : soloBoardState;
+    const cleared = activeBoard ? activeBoard.clearedCount : 0;
+    const total = activeBoard ? activeBoard.totalCount : 1;
 
     if (currentMode === 'duel-online' && params.duelId) {
       if (won) audio.playWin();
@@ -1081,7 +1197,8 @@
       if (currentMode !== 'duel-online') return;
       if (type === 'duel-connection') {
         rivalLive.peerOnline = Boolean(payload.peerOnline);
-        syncSoloHud();
+        if (typeof payload.transport === 'string') rivalLive.transport = payload.transport;
+        syncDuelHud();
         return;
       }
       if (type === 'duel-remote-state') {
@@ -1090,11 +1207,15 @@
         if (typeof payload.progress === 'number') rivalLive.progress = payload.progress;
         if (typeof payload.status === 'string') rivalLive.status = payload.status;
         if (typeof payload.finishedScore === 'number') rivalLive.finishedScore = payload.finishedScore;
-        syncSoloHud();
+        if (payload.board && p2State) {
+          p2State.applyRemoteSnapshot(payload.board);
+        }
+        syncDuelHud();
         return;
       }
-      if (type === 'duel-remote-attack' && !roundOver && soloBoardState) {
-        soloBoardState.applyFogAttack(Math.max(1, Math.min(4, Number(payload.power) || 2)));
+      if (type === 'duel-remote-attack' && !roundOver && p1State) {
+        p1State.applyFogAttack(Math.max(1, Math.min(4, Number(payload.power) || 2)));
+        pushOnlineRaceState(true);
         return;
       }
       if (type === 'duel-resolved') {
@@ -1106,7 +1227,12 @@
   }
 
   window.addEventListener('resize', () => {
-    if (soloBoardState) soloBoardState.layoutTiles();
+    if (currentMode === 'duel-online') {
+      if (p1State) p1State.layoutTiles();
+      if (p2State) p2State.layoutTiles();
+    } else if (soloBoardState) {
+      soloBoardState.layoutTiles();
+    }
   });
 
   // Boot

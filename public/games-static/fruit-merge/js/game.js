@@ -60,6 +60,8 @@
     p2Panel: document.getElementById('p2-panel'),
     p1Canvas: document.getElementById('p1-canvas'),
     p2Canvas: document.getElementById('p2-canvas'),
+    p2Waiting: document.getElementById('p2-waiting'),
+    duelNetPill: document.getElementById('duel-net-pill'),
     p1Toast: document.getElementById('p1-toast'),
     p2Toast: document.getElementById('p2-toast'),
     p1NameTag: document.getElementById('p1-name-tag'),
@@ -90,9 +92,11 @@
   let faceFlip = true;
   let bestScore = kit.readBestNumber(BEST_KEY);
   let lastShareCode = '';
-  let rivalLive = { score: 0, status: 'ready', finishedScore: null, peerOnline: false };
+  let rivalLive = { score: 0, status: 'ready', finishedScore: null, peerOnline: false, transport: 'connecting' };
   let lastLiveSyncAt = 0;
   let lastDangerSent = false;
+  let boardSeq = 0;
+  let remoteMirror = null;
 
   const keyState = {
     a: false,
@@ -630,7 +634,26 @@
       this.nextTier = this.pickDropTier();
       if (!this.compact) renderNextPreview(this.currentTier);
       audio.playDrop();
+      if (currentMode === 'duel-online' && this.id === 'p1') {
+        pushOnlineLiveState(this.score, true);
+      }
       return true;
+    }
+
+    exportSnapshot(seq) {
+      return {
+        kind: 'fruit-merge',
+        seq,
+        balls: this.balls.slice(0, 75).map((b) => ({
+          x: Number((b.x / Math.max(1, this.w)).toFixed(3)),
+          y: Number((b.y / Math.max(1, this.h)).toFixed(3)),
+          t: b.tier,
+          ...(b.garbage ? { g: true } : {}),
+        })),
+        aimX: Number((this.aimX / Math.max(1, this.w)).toFixed(3)),
+        curTier: this.currentTier,
+        danger: this.dangerTimer > 0.35,
+      };
     }
 
     injectGarbage() {
@@ -1096,11 +1119,131 @@
     }
   }
 
+  // ===== Remote Opponent Live Mirror Canvas (Read-Only Top Half in Two-Phone Duel) =====
+  class RemoteFruitMirror {
+    constructor(canvas) {
+      this.canvas = canvas;
+      this.ctx = canvas.getContext('2d');
+      this.w = 360;
+      this.h = 220;
+      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.scale = 0.6;
+      this.spawnY = 22;
+      this.dangerY = 50;
+      this.snapshot = null;
+      this.shakeTimer = 0;
+      this.resize();
+    }
+
+    radiusFor(tier) {
+      const base = FRUITS[Math.min(Math.max(0, tier), FRUITS.length - 1)].r;
+      return base * this.scale;
+    }
+
+    resize() {
+      const rect = this.canvas.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.canvas.width = Math.round(rect.width * this.dpr);
+      this.canvas.height = Math.round(rect.height * this.dpr);
+      this.w = rect.width;
+      this.h = rect.height;
+      this.scale = Math.max(0.32, Math.min(0.88, Math.min(this.w / 430, this.h / 375)));
+      this.spawnY = Math.max(16, this.radiusFor(4) + 5);
+      this.dangerY = this.spawnY + this.radiusFor(3) + 12;
+      this.render();
+    }
+
+    applySnapshot(board) {
+      if (!board) return;
+      this.snapshot = board;
+      this.render();
+    }
+
+    pulseShake() {
+      this.shakeTimer = 0.25;
+      requestTick();
+    }
+
+    step(dt) {
+      if (this.shakeTimer > 0) {
+        this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      }
+    }
+
+    render() {
+      const ctx = this.ctx;
+      const dpr = this.dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, this.w, this.h);
+
+      ctx.save();
+      if (this.shakeTimer > 0) {
+        const amp = this.shakeTimer * 12;
+        ctx.translate((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp);
+      }
+
+      // Subtle vertical grid lines
+      ctx.strokeStyle = 'rgba(59, 130, 246, 0.08)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let gx = 40; gx < this.w; gx += 40) {
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, this.h);
+      }
+      ctx.stroke();
+
+      const snap = this.snapshot;
+      const isDanger = Boolean(snap && snap.danger);
+      ctx.save();
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = isDanger ? 2.4 : 1.4;
+      ctx.strokeStyle = isDanger ? 'rgba(239, 68, 68, 0.82)' : 'rgba(239, 68, 68, 0.28)';
+      ctx.beginPath();
+      ctx.moveTo(8, this.dangerY);
+      ctx.lineTo(this.w - 8, this.dangerY);
+      ctx.stroke();
+      ctx.restore();
+
+      if (!snap) {
+        ctx.restore();
+        return;
+      }
+
+      if (typeof snap.aimX === 'number' && typeof snap.curTier === 'number') {
+        const ax = Math.max(12, Math.min(this.w - 12, snap.aimX * this.w));
+        const r = this.radiusFor(snap.curTier);
+        ctx.save();
+        ctx.setLineDash([3, 4]);
+        ctx.strokeStyle = 'rgba(59, 130, 246, 0.32)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(ax, this.spawnY + r);
+        ctx.lineTo(ax, this.h - 4);
+        ctx.stroke();
+        ctx.restore();
+        drawFruitBody(ctx, ax, this.spawnY, r, snap.curTier, 1, false, 0, dpr);
+      }
+
+      const balls = Array.isArray(snap.balls) ? snap.balls : [];
+      for (let i = 0; i < balls.length; i += 1) {
+        const b = balls[i];
+        const r = this.radiusFor(b.t);
+        const x = Math.max(r, Math.min(this.w - r, b.x * this.w));
+        const y = Math.max(r, Math.min(this.h - r, b.y * this.h));
+        drawFruitBody(ctx, x, y, r, b.t, 1, Boolean(b.g), 0, dpr);
+      }
+
+      ctx.restore();
+    }
+  }
+
   // ===== Mode Lifecycle =====
   function clearJars() {
     if (soloJar) { soloJar.destroy(); soloJar = null; }
     if (p1Jar) { p1Jar.destroy(); p1Jar = null; }
     if (p2Jar) { p2Jar.destroy(); p2Jar = null; }
+    remoteMirror = null;
   }
 
   function updateSfxButtons() {
@@ -1125,42 +1268,56 @@
 
   function pushOnlineLiveState(score, force, overrideStatus) {
     if (currentMode !== 'duel-online' || !params.duelId) return;
+    const activeJar = p1Jar || soloJar;
     const now = performance.now();
-    const isDanger = Boolean(soloJar && soloJar.dangerTimer > 0.6);
-    if (!force && isDanger === lastDangerSent && now - lastLiveSyncAt < 500) return;
+    const isDanger = Boolean(activeJar && activeJar.dangerTimer > 0.6);
+    const minInterval = rivalLive.transport === 'p2p' ? 140 : 420;
+    if (!force && isDanger === lastDangerSent && now - lastLiveSyncAt < minInterval) return;
     lastLiveSyncAt = now;
     lastDangerSent = isDanger;
     const status = overrideStatus || (isDanger ? 'danger' : 'playing');
     const pct = Math.round(((SEED_DURATION - roundTimeLeft) / SEED_DURATION) * 100);
+    boardSeq += 1;
     kit.postBridge(GAME_ID, 'duel-live-state', {
       score,
       progress: Math.max(0, Math.min(100, pct)),
       remaining: Math.max(0, Math.ceil(roundTimeLeft)),
       status,
       ...(status === 'finished' || status === 'overflow' ? { finishedScore: score } : {}),
+      ...(activeJar ? { board: activeJar.exportSnapshot(boardSeq) } : {}),
       immediate: Boolean(force),
     });
   }
 
+  function syncOnlineDuelHud(myScore) {
+    if (currentMode !== 'duel-online') return;
+    const rivalScore = rivalLive.finishedScore !== null ? rivalLive.finishedScore : rivalLive.score;
+    dom.duelP1Score.textContent = String(myScore);
+    dom.duelP2Score.textContent = String(rivalScore);
+    const statusText =
+      rivalLive.status === 'finished' || rivalLive.status === 'overflow'
+        ? '🏁 已完赛'
+        : rivalLive.status === 'danger'
+          ? '⚠️ 快溢出'
+          : rivalLive.peerOnline
+            ? '实时观战'
+            : '等待进场';
+    dom.p2NameTag.textContent = `👀 ${params.p2} · ${statusText}`;
+    if (dom.duelNetPill) {
+      dom.duelNetPill.textContent =
+        rivalLive.transport === 'p2p' ? '⚡直连' : rivalLive.peerOnline ? '🌐联机' : '📡';
+    }
+    if (dom.p2Waiting) {
+      dom.p2Waiting.classList.toggle('hidden', rivalLive.peerOnline);
+    }
+  }
+
   function updateSeedProgressUI(score) {
-    if (!isDuelMatchMode()) return;
     if (currentMode === 'duel-online') {
-      const rivalScore = rivalLive.finishedScore !== null ? rivalLive.finishedScore : rivalLive.score;
-      dom.soloBest.textContent = String(rivalScore);
-      const total = score + rivalScore;
-      const pct = total > 0 ? Math.round((score / total) * 100) : 50;
-      dom.seedBarFill.style.width = `${Math.max(8, Math.min(92, pct))}%`;
-      const tag =
-        rivalLive.status === 'finished' || rivalLive.status === 'overflow'
-          ? `🏁 ${params.p2}已完赛`
-          : rivalLive.status === 'danger'
-            ? `⚠️ ${params.p2}快溢出`
-            : rivalLive.peerOnline
-              ? '⚡ 双机激战中'
-              : '📡 等待对手进场';
-      dom.seedRivalText.textContent = `${params.p1} ${score} VS ${rivalScore} ${params.p2} · ${tag}`;
+      syncOnlineDuelHud(score);
       return;
     }
+    if (currentMode !== 'duel-seed') return;
     if (activeChallenge) {
       const target = Math.max(1, activeChallenge.score);
       const pct = Math.min(100, Math.round((score / target) * 100));
@@ -1193,17 +1350,61 @@
       currentMode = 'solo';
     }
 
-    // Solo / Online Two-Phone Duel / Friend Seed PK（全部采用各自手机全屏果罐）
+    if (currentMode === 'duel-online') {
+      // 双机上下分屏实时对战：上方对手实时画面（直立只读），下方我方操控果罐
+      dom.soloHud.classList.add('hidden');
+      dom.seedBanner.classList.add('hidden');
+      dom.evoStrip.classList.add('hidden');
+      dom.soloStage.classList.add('hidden');
+      dom.soloBoosters.classList.add('hidden');
+      dom.duelStage.classList.remove('hidden');
+
+      dom.duelP1Name.textContent = params.p1;
+      dom.duelP2Name.textContent = params.p2;
+      dom.p1NameTag.textContent = `${params.p1} · 我方果罐`;
+      dom.p2Panel.classList.remove('face-flip');
+      roundTimeLeft = DUEL_DURATION;
+      dom.duelTimer.textContent = `${DUEL_DURATION}s`;
+
+      remoteMirror = new RemoteFruitMirror(dom.p2Canvas);
+      p1Jar = new FruitJar(dom.p1Canvas, {
+        id: 'p1',
+        compact: true,
+        rng: kit.createRng(currentSeed),
+        toastEl: dom.p1Toast,
+        isFlipped: () => false,
+        onScore: (sc) => {
+          syncOnlineDuelHud(sc);
+          pushOnlineLiveState(sc, true);
+        },
+        onAttack: (nextTier, comboCount) => {
+          if (params.duelId) {
+            kit.postBridge(GAME_ID, 'duel-attack', {
+              kind: 'garbage',
+              power: nextTier >= 7 || comboCount >= 3 ? 2 : 1,
+            });
+            if (remoteMirror) remoteMirror.pulseShake();
+            showToast(dom.p1Toast, `🚀 向 ${params.p2} 投出捣蛋果！`);
+          }
+        },
+        onOverflow: () => finishSoloOrSeed('水果满溢啦！', true),
+      });
+
+      syncOnlineDuelHud(0);
+      pushOnlineLiveState(0, true, 'playing');
+      return;
+    }
+
+    // Solo / Friend Seed PK（全屏果罐）
     dom.duelStage.classList.add('hidden');
     dom.soloHud.classList.remove('hidden');
     dom.evoStrip.classList.remove('hidden');
     dom.soloStage.classList.remove('hidden');
     dom.soloBoosters.classList.remove('hidden');
 
-    const isOnline = currentMode === 'duel-online';
-    dom.btnModeToggle.classList.toggle('hidden', isOnline);
-    dom.btnRestart.classList.toggle('hidden', isOnline);
-    dom.btnSeedPk.classList.toggle('hidden', isOnline);
+    dom.btnModeToggle.classList.remove('hidden');
+    dom.btnRestart.classList.remove('hidden');
+    dom.btnSeedPk.classList.remove('hidden');
 
     unlockedMaxTier = 0;
     buildEvoStrip();
@@ -1211,14 +1412,7 @@
     updateBoosterUI();
 
     dom.soloScore.textContent = '0';
-    if (isOnline) {
-      dom.seedBanner.classList.remove('hidden');
-      dom.soloBestLabel.textContent = params.p2.slice(0, 4);
-      dom.soloBest.textContent = String(rivalLive.score);
-      roundTimeLeft = DUEL_DURATION;
-      dom.seedTimer.textContent = `${DUEL_DURATION}s`;
-      updateSeedProgressUI(0);
-    } else if (currentMode === 'duel-seed') {
+    if (currentMode === 'duel-seed') {
       dom.seedBanner.classList.remove('hidden');
       dom.soloBestLabel.textContent = activeChallenge ? '目标' : '种子';
       dom.soloBest.textContent = activeChallenge ? String(activeChallenge.score) : `#${currentSeed % 10000}`;
@@ -1244,23 +1438,12 @@
           dom.soloBest.textContent = String(bestScore);
         }
         updateSeedProgressUI(sc);
-        pushOnlineLiveState(sc, false);
-      },
-      onAttack: (nextTier, comboCount) => {
-        if (currentMode === 'duel-online' && params.duelId) {
-          kit.postBridge(GAME_ID, 'duel-attack', {
-            kind: 'garbage',
-            power: nextTier >= 7 || comboCount >= 3 ? 2 : 1,
-          });
-          showToast(dom.soloToast, `🚀 向 ${params.p2} 投出捣蛋果！`);
-        }
       },
       onMergeTier: (tier) => updateEvoStrip(tier),
       onOverflow: () => finishSoloOrSeed('水果满溢啦！', true),
     });
 
     renderNextPreview(soloJar.currentTier);
-    if (isOnline) pushOnlineLiveState(0, true, 'playing');
   }
 
   function renderStats(items) {
@@ -1279,7 +1462,8 @@
   }
 
   function applyOnlineResolvedModal(payload) {
-    const myScore = typeof payload.myScore === 'number' ? payload.myScore : (soloJar ? soloJar.score : 0);
+    const activeJar = p1Jar || soloJar;
+    const myScore = typeof payload.myScore === 'number' ? payload.myScore : (activeJar ? activeJar.score : 0);
     const rivalScore = typeof payload.rivalScore === 'number' ? payload.rivalScore : rivalLive.score;
     const outcome = payload.outcome || (myScore > rivalScore ? 'win' : myScore < rivalScore ? 'lose' : 'draw');
     if (outcome === 'win') audio.playWin();
@@ -1311,8 +1495,9 @@
   function finishSoloOrSeed(reason, isOverflow) {
     if (roundOver) return;
     roundOver = true;
-    const score = soloJar ? soloJar.score : 0;
-    const maxFruit = FRUITS[soloJar ? soloJar.maxTier : 0];
+    const activeJar = currentMode === 'duel-online' ? p1Jar : soloJar;
+    const score = activeJar ? activeJar.score : 0;
+    const maxFruit = FRUITS[activeJar ? activeJar.maxTier : 0];
 
     if (score > bestScore) {
       bestScore = kit.saveBestNumber(BEST_KEY, score);
@@ -1465,49 +1650,44 @@
     const dt = Math.min(0.033, Math.max(0.001, (ts - lastFrameTs) / 1000));
     lastFrameTs = ts;
 
-    // Keyboard aim controls
+    // Keyboard aim controls (each phone controls ONLY its own jar!)
     const moveSpeed = 280 * dt;
     if (!roundOver) {
-      if (currentMode === 'duel-local') {
-        if (p1Jar) {
-          if (keyState.a) p1Jar.moveAim(-moveSpeed);
-          if (keyState.d) p1Jar.moveAim(moveSpeed);
-        }
-        if (p2Jar) {
-          const dir = faceFlip ? -1 : 1;
-          if (keyState.left) p2Jar.moveAim(-moveSpeed * dir);
-          if (keyState.right) p2Jar.moveAim(moveSpeed * dir);
-        }
-      } else if (soloJar) {
-        if (keyState.a || keyState.left) soloJar.moveAim(-moveSpeed);
-        if (keyState.d || keyState.right) soloJar.moveAim(moveSpeed);
+      const targetJar = currentMode === 'duel-online' ? p1Jar : soloJar;
+      if (targetJar) {
+        if (keyState.a || keyState.left) targetJar.moveAim(-moveSpeed);
+        if (keyState.d || keyState.right) targetJar.moveAim(moveSpeed);
       }
     }
 
-    if (currentMode === 'duel-local') {
+    if (currentMode === 'duel-online') {
       if (!roundOver) {
         const previous = Math.ceil(roundTimeLeft);
         roundTimeLeft = Math.max(0, roundTimeLeft - dt);
-        if (previous !== Math.ceil(roundTimeLeft)) dom.duelTimer.textContent = `${Math.ceil(roundTimeLeft)}s`;
-        if (roundTimeLeft <= 0) {
-          finishDuel(null, '90 秒时间到！');
+        if (previous !== Math.ceil(roundTimeLeft)) {
+          dom.duelTimer.textContent = `${Math.ceil(roundTimeLeft)}s`;
         }
-        if (p1Jar) p1Jar.step(dt);
-        if (p2Jar) p2Jar.step(dt);
+        if (p1Jar) {
+          p1Jar.step(dt);
+          pushOnlineLiveState(p1Jar.score, false);
+        }
+        if (roundTimeLeft <= 0) {
+          finishSoloOrSeed('90 秒倒计时结束！', false);
+        }
       }
       if (p1Jar) p1Jar.render();
-      if (p2Jar) p2Jar.render();
+      if (remoteMirror) {
+        remoteMirror.step(dt);
+        remoteMirror.render();
+      }
     } else if (soloJar) {
       if (!roundOver) {
-        if (isDuelMatchMode()) {
+        if (currentMode === 'duel-seed') {
           const previous = Math.ceil(roundTimeLeft);
           roundTimeLeft = Math.max(0, roundTimeLeft - dt);
           if (previous !== Math.ceil(roundTimeLeft)) {
             dom.seedTimer.textContent = `${Math.ceil(roundTimeLeft)}s`;
             if (!activeChallenge) updateSeedProgressUI(soloJar.score);
-          }
-          if (currentMode === 'duel-online') {
-            pushOnlineLiveState(soloJar.score, false);
           }
           if (roundTimeLeft <= 0) {
             finishSoloOrSeed('90 秒倒计时结束！', false);
@@ -1518,8 +1698,11 @@
       soloJar.render();
     }
 
+    const activeNeedsSim = currentMode === 'duel-online'
+      ? true
+      : Boolean(soloJar && soloJar.needsSimulation());
     if (!roundOver && (currentMode !== 'solo' || keyState.a || keyState.d ||
-        keyState.left || keyState.right || soloJar.needsSimulation())) {
+        keyState.left || keyState.right || activeNeedsSim)) {
       requestTick();
     } else {
       lastFrameTs = 0;
@@ -1629,7 +1812,8 @@
       if (currentMode !== 'duel-online') return;
       if (type === 'duel-connection') {
         rivalLive.peerOnline = Boolean(payload.peerOnline);
-        updateSeedProgressUI(soloJar ? soloJar.score : 0);
+        if (typeof payload.transport === 'string') rivalLive.transport = payload.transport;
+        syncOnlineDuelHud(p1Jar ? p1Jar.score : 0);
         return;
       }
       if (type === 'duel-remote-state') {
@@ -1637,13 +1821,16 @@
         if (typeof payload.score === 'number') rivalLive.score = payload.score;
         if (typeof payload.status === 'string') rivalLive.status = payload.status;
         if (typeof payload.finishedScore === 'number') rivalLive.finishedScore = payload.finishedScore;
-        updateSeedProgressUI(soloJar ? soloJar.score : 0);
+        if (payload.board && remoteMirror) {
+          remoteMirror.applySnapshot(payload.board);
+        }
+        syncOnlineDuelHud(p1Jar ? p1Jar.score : 0);
         return;
       }
-      if (type === 'duel-remote-attack' && !roundOver && soloJar) {
+      if (type === 'duel-remote-attack' && !roundOver && p1Jar) {
         const count = Math.max(1, Math.min(2, Number(payload.power) || 1));
         for (let i = 0; i < count; i += 1) {
-          soloJar.injectGarbage();
+          p1Jar.injectGarbage();
         }
         requestTick();
         return;
@@ -1663,19 +1850,11 @@
 
     if (roundOver) return;
     if (keyState.a || keyState.d || keyState.left || keyState.right) requestTick();
-    if (currentMode === 'duel-local') {
-      if (e.key === ' ' || e.key === 's' || e.key === 'S') {
-        e.preventDefault();
-        if (p1Jar) p1Jar.drop();
-      }
-      if (e.key === 'Enter' || e.key === 'ArrowDown') {
-        e.preventDefault();
-        if (p2Jar) p2Jar.drop();
-      }
-    } else if (soloJar) {
+    const targetJar = currentMode === 'duel-online' ? p1Jar : soloJar;
+    if (targetJar) {
       if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
         e.preventDefault();
-        soloJar.drop();
+        targetJar.drop();
       }
     }
   });
@@ -1691,6 +1870,7 @@
     if (soloJar) soloJar.resize();
     if (p1Jar) p1Jar.resize();
     if (p2Jar) p2Jar.resize();
+    if (remoteMirror) remoteMirror.resize();
   });
 
   // Boot

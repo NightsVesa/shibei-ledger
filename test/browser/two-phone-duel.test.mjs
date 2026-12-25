@@ -1,11 +1,14 @@
 /** 只对生产静态预览和内存 API 运行，绝不连接真实数据库。验证两台独立手机端（双浏览器上下文）实时联机对战全链路。 */
 import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import path from 'node:path'
 import { test } from 'node:test'
 import { chromium, expect } from '@playwright/test'
 
 const MEMBER_A = '11111111-1111-4111-8111-111111111111'
 const MEMBER_B = '22222222-2222-4222-8222-222222222222'
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:4173'
+const MEDIA_DIR = process.env.PLAYWRIGHT_MEDIA_DIR || ''
 
 const MEMBERS = [
   { id: MEMBER_A, name: '阿明', sortOrder: 0, archived: false, transactionCount: 2, theme: 'classic', font: 'pixel' },
@@ -185,13 +188,21 @@ function createInMemoryDuelBackend() {
   return { duels, installOnContext }
 }
 
-async function openPhone(browser, backend, memberId) {
-  const context = await browser.newContext({
+async function openPhone(browser, backend, memberId, tag) {
+  const contextOptions = {
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
     serviceWorkers: 'block',
-  })
+  }
+  if (MEDIA_DIR && process.env.PLAYWRIGHT_RECORD_VIDEO === '1') {
+    await mkdir(path.join(MEDIA_DIR, 'videos', tag), { recursive: true })
+    contextOptions.recordVideo = {
+      dir: path.join(MEDIA_DIR, 'videos', tag),
+      size: { width: 390, height: 844 },
+    }
+  }
+  const context = await browser.newContext(contextOptions)
   await context.addInitScript((id) => {
     window.localStorage.setItem('shibei.device-member-id', id)
   }, memberId)
@@ -202,11 +213,17 @@ async function openPhone(browser, backend, memberId) {
   return { context, page, errors }
 }
 
-test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠叠乐分别在两台手机独立操作并实时同步', { timeout: 90000 }, async () => {
+async function maybeShot(page, name) {
+  if (!MEDIA_DIR) return
+  await mkdir(MEDIA_DIR, { recursive: true })
+  await page.screenshot({ path: path.join(MEDIA_DIR, `${name}.png`) })
+}
+
+test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠叠乐分别在两台手机独立操作并分屏实时观战对手', { timeout: 110000 }, async () => {
   const browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || undefined })
   const backend = createInMemoryDuelBackend()
-  const phoneA = await openPhone(browser, backend, MEMBER_A)
-  const phoneB = await openPhone(browser, backend, MEMBER_B)
+  const phoneA = await openPhone(browser, backend, MEMBER_A, 'phone-a')
+  const phoneB = await openPhone(browser, backend, MEMBER_B, 'phone-b')
 
   try {
     // ========== 场景 1：霓虹冰球双机实时联机 ==========
@@ -261,7 +278,19 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
     await phoneB.page.mouse.move(boxB.x + boxB.width * 0.78, boxB.y + boxB.height * 0.68, { steps: 8 })
     await phoneB.page.mouse.up()
 
-    // ========== 场景 2：合成大西瓜双机全屏对战 + 实时分数与捣蛋果同步 ==========
+    // 手机 A 也在下方击球并截双机对战图
+    const canvasA = frameA.locator('#rink-canvas')
+    const boxA = await canvasA.boundingBox()
+    assert.ok(boxA && boxA.width > 100)
+    await phoneA.page.mouse.move(boxA.x + boxA.width * 0.5, boxA.y + boxA.height * 0.82)
+    await phoneA.page.mouse.down()
+    await phoneA.page.mouse.move(boxA.x + boxA.width * 0.5, boxA.y + boxA.height * 0.56, { steps: 8 })
+    await phoneA.page.mouse.up()
+    await phoneA.page.waitForTimeout(350)
+    await maybeShot(phoneA.page, '01-hockey-phone-a')
+    await maybeShot(phoneB.page, '02-hockey-phone-b')
+
+    // ========== 场景 2：合成大西瓜双机上下分屏实时观战对手果罐 ==========
     await Promise.all([
       phoneA.page.goto(`${BASE_URL}/games`),
       phoneB.page.goto(`${BASE_URL}/games`),
@@ -272,6 +301,7 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
 
     await expect(reminderB).toBeVisible({ timeout: 10000 })
     await expect(reminderB).toContainText('合成大西瓜')
+    await maybeShot(phoneB.page, '00-duel-invite-popup')
     await reminderB.locator('[data-duel-accept]').click()
 
     await expect(phoneB.page).toHaveURL(/\/games\/fruit-merge\?mode=duel-online&duelId=/, { timeout: 10000 })
@@ -280,31 +310,39 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
     const fruitFrameA = phoneA.page.frameLocator('iframe')
     const fruitFrameB = phoneB.page.frameLocator('iframe')
 
-    // 确认两台手机均使用全屏单罐（#solo-stage 可见，#duel-stage 隐藏）
-    await expect(fruitFrameA.locator('#solo-stage')).toBeVisible({ timeout: 10000 })
-    await expect(fruitFrameA.locator('#duel-stage')).toBeHidden()
-    await expect(fruitFrameB.locator('#solo-stage')).toBeVisible({ timeout: 10000 })
-    await expect(fruitFrameB.locator('#duel-stage')).toBeHidden()
-    await expect(fruitFrameA.locator('#seed-rival-text')).toContainText('小红', { timeout: 10000 })
-    await expect(fruitFrameB.locator('#seed-rival-text')).toContainText('阿明', { timeout: 10000 })
+    // 确认两台手机均展示上下分屏：上方直立只读对手实时果罐（#p2-panel），下方我方操作果罐（#p1-panel）
+    await expect(fruitFrameA.locator('#duel-stage')).toBeVisible({ timeout: 10000 })
+    await expect(fruitFrameB.locator('#duel-stage')).toBeVisible({ timeout: 10000 })
+    await expect(fruitFrameA.locator('#p2-panel')).not.toHaveClass(/face-flip/)
+    await expect(fruitFrameB.locator('#p2-panel')).not.toHaveClass(/face-flip/)
+    await expect(fruitFrameA.locator('#p2-waiting')).toBeHidden({ timeout: 10000 })
+    await expect(fruitFrameB.locator('#p2-waiting')).toBeHidden({ timeout: 10000 })
 
-    // 手机 A 连续投放多颗水果触发合成得分，验证手机 B 实时看到阿明得分上涨
-    const fruitCanvasA = fruitFrameA.locator('#solo-canvas')
-    const fBox = await fruitCanvasA.boundingBox()
-    assert.ok(fBox && fBox.width > 150)
+    // 手机 A 与手机 B 各自在自己屏幕下方投放水果，验证双方分屏上方实时同步对方分数与果罐画面
+    const fruitCanvasA = fruitFrameA.locator('#p1-canvas')
+    const fruitCanvasB = fruitFrameB.locator('#p1-canvas')
+    const fBoxA = await fruitCanvasA.boundingBox()
+    const fBoxB = await fruitCanvasB.boundingBox()
+    assert.ok(fBoxA && fBoxA.width > 150 && fBoxB && fBoxB.width > 150)
+
     for (let i = 0; i < 6; i += 1) {
-      await phoneA.page.mouse.click(fBox.x + fBox.width * 0.5, fBox.y + 80)
-      await phoneA.page.waitForTimeout(430)
+      await phoneA.page.mouse.click(fBoxA.x + fBoxA.width * (0.42 + (i % 3) * 0.08), fBoxA.y + 50)
+      await phoneB.page.mouse.click(fBoxB.x + fBoxB.width * (0.58 - (i % 3) * 0.08), fBoxB.y + 50)
+      await phoneA.page.waitForTimeout(420)
     }
-    await expect
-      .poll(async () => Number(await fruitFrameA.locator('#solo-score').textContent()), { timeout: 8000 })
-      .toBeGreaterThan(0)
-    await expect
-      .poll(async () => Number(await fruitFrameB.locator('#solo-best').textContent()), { timeout: 8000 })
-      .toBeGreaterThan(0)
-    console.info('[two-phone-test] 合成大西瓜双机实时比分同步成功')
 
-    // ========== 场景 3：羊羊叠叠乐双机全屏镜像竞速 ==========
+    await expect
+      .poll(async () => Number(await fruitFrameA.locator('#duel-p1-score').textContent()), { timeout: 8000 })
+      .toBeGreaterThan(0)
+    await expect
+      .poll(async () => Number(await fruitFrameB.locator('#duel-p2-score').textContent()), { timeout: 8000 })
+      .toBeGreaterThan(0)
+    await phoneA.page.waitForTimeout(400)
+    await maybeShot(phoneA.page, '03-fruit-split-phone-a')
+    await maybeShot(phoneB.page, '04-fruit-split-phone-b')
+    console.info('[two-phone-test] 合成大西瓜双机上下分屏实时观战 + 比分同步成功！')
+
+    // ========== 场景 3：羊羊叠叠乐双机上下分屏实时观战对手牌桌与卡槽 ==========
     await Promise.all([
       phoneA.page.goto(`${BASE_URL}/games`),
       phoneB.page.goto(`${BASE_URL}/games`),
@@ -323,27 +361,32 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
     const sheepFrameA = phoneA.page.frameLocator('iframe')
     const sheepFrameB = phoneB.page.frameLocator('iframe')
 
-    // 确认两台手机均使用全屏单桌镜像牌堆（#duel-stage 隐藏）
-    await expect(sheepFrameA.locator('#solo-stage')).toBeVisible({ timeout: 10000 })
-    await expect(sheepFrameA.locator('#duel-stage')).toBeHidden()
-    await expect(sheepFrameB.locator('#solo-stage')).toBeVisible({ timeout: 10000 })
-    await expect(sheepFrameB.locator('#duel-stage')).toBeHidden()
-    await expect(sheepFrameA.locator('#hud-level-text')).toHaveText('双机竞速')
-    await expect(sheepFrameB.locator('#hud-level-text')).toHaveText('双机竞速')
+    // 确认两台手机均展示上下分屏（上方直立只读对手牌桌+卡槽，下方我方操作牌桌+卡槽）
+    await expect(sheepFrameA.locator('#duel-stage')).toBeVisible({ timeout: 10000 })
+    await expect(sheepFrameB.locator('#duel-stage')).toBeVisible({ timeout: 10000 })
+    await expect(sheepFrameA.locator('#p2-panel')).not.toHaveClass(/face-flip/)
+    await expect(sheepFrameB.locator('#p2-panel')).not.toHaveClass(/face-flip/)
 
-    // 确认两台手机顶层亮面牌花色完全镜像一致
-    const openLabelsA = await sheepFrameA.locator('#solo-board .card-tile:not(.blocked):not(.hidden)').evaluateAll((els) =>
+    // 确认两台手机下方开局亮面牌堆完全镜像一致
+    const openLabelsA = await sheepFrameA.locator('#p1-board .card-tile:not(.blocked):not(.hidden)').evaluateAll((els) =>
       els.map((el) => el.getAttribute('aria-label')),
     )
-    const openLabelsB = await sheepFrameB.locator('#solo-board .card-tile:not(.blocked):not(.hidden)').evaluateAll((els) =>
+    const openLabelsB = await sheepFrameB.locator('#p1-board .card-tile:not(.blocked):not(.hidden)').evaluateAll((els) =>
       els.map((el) => el.getAttribute('aria-label')),
     )
     assert.ok(openLabelsA.length > 0)
     assert.deepEqual(openLabelsA, openLabelsB, '两台手机开局亮面牌堆必须完全镜像一致')
-    console.info('[two-phone-test] 羊羊叠叠乐双机镜像牌堆校验通过，亮面牌数：', openLabelsA.length)
+    console.info('[two-phone-test] 羊羊叠叠乐双机分屏镜像牌堆校验通过，亮面牌数：', openLabelsA.length)
 
-    // 手机 A 挑选一组 3 张相同花色的亮面牌完成三消，验证手机 B 实时收到阿明已消 3/45
-    const pickedSymbol = await sheepFrameA.locator('#solo-board .card-tile:not(.blocked):not(.hidden)').evaluateAll((els) => {
+    // 手机 B 先点 2 张亮面牌入槽 -> 验证手机 A 上方对手卡槽 (#p2-dock) 实时显示 2 张牌！
+    for (let i = 0; i < 2; i += 1) {
+      await sheepFrameB.locator('#p1-board .card-tile:not(.blocked):not(.hidden)').first().click()
+      await phoneB.page.waitForTimeout(100)
+    }
+    await expect(sheepFrameA.locator('#p2-dock .dock-tile')).toHaveCount(2, { timeout: 8000 })
+
+    // 手机 A 挑 3 张同款完成三消（或点 2 张不同牌）并验证手机 B 实时看到阿明进度变化
+    const pickedSymbol = await sheepFrameA.locator('#p1-board .card-tile:not(.blocked):not(.hidden)').evaluateAll((els) => {
       const counts = new Map()
       for (const el of els) {
         const label = el.getAttribute('aria-label')
@@ -356,13 +399,18 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
     })
     if (pickedSymbol) {
       for (let i = 0; i < 3; i += 1) {
-        await sheepFrameA.locator(`#solo-board .card-tile[aria-label="${pickedSymbol}"]:not(.blocked):not(.hidden)`).first().click()
-        await phoneA.page.waitForTimeout(80)
+        await sheepFrameA.locator(`#p1-board .card-tile[aria-label="${pickedSymbol}"]:not(.blocked):not(.hidden)`).first().click()
+        await phoneA.page.waitForTimeout(90)
       }
-      await expect(sheepFrameA.locator('#seed-rival-text')).toContainText('阿明 3/45', { timeout: 6000 })
-      await expect(sheepFrameB.locator('#seed-rival-text')).toContainText('3/45 阿明', { timeout: 8000 })
-      console.info('[two-phone-test] 羊羊叠叠乐双机实时消除进度同步成功！')
+      await expect(sheepFrameA.locator('#div-p1-cleared')).toHaveText('3', { timeout: 6000 })
+      await expect(sheepFrameB.locator('#div-p2-cleared')).toHaveText('3', { timeout: 8000 })
+      await expect(sheepFrameB.locator('#p2-remain')).toHaveText('33', { timeout: 8000 })
+      console.info('[two-phone-test] 羊羊叠叠乐双机分屏实时观战对手卡槽 + 三消进度同步成功！')
     }
+
+    await phoneA.page.waitForTimeout(350)
+    await maybeShot(phoneA.page, '05-sheep-split-phone-a')
+    await maybeShot(phoneB.page, '06-sheep-split-phone-b')
 
     assert.deepEqual(phoneA.errors, [], `手机 A 出现脚本异常: ${phoneA.errors.join('; ')}`)
     assert.deepEqual(phoneB.errors, [], `手机 B 出现脚本异常: ${phoneB.errors.join('; ')}`)
