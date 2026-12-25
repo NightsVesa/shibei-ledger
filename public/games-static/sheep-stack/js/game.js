@@ -92,7 +92,7 @@
     btnModalSecondary: document.getElementById('btn-modal-secondary'),
   };
 
-  let currentMode = params.mode;
+  let currentMode = params.mode === 'duel-local' ? 'solo' : params.mode;
   let currentSeed = params.seed;
   let activeChallenge = params.challenge;
   let highestLevel = Math.max(1, kit.readBestNumber(HIGHEST_LVL_KEY) || 1);
@@ -102,6 +102,7 @@
   let elapsedSec = 0;
   let timerId = null;
   let lastShareCode = '';
+  let rivalLive = { score: 0, progress: 0, status: 'ready', finishedScore: null, peerOnline: false };
 
   let soloBoardState = null;
   let p1State = null;
@@ -641,6 +642,27 @@
     dom.btnDuelSfx.textContent = icon;
   }
 
+  function isDuelRaceMode() {
+    return currentMode === 'duel-online' || currentMode === 'duel-seed';
+  }
+
+  function pushOnlineRaceState(force, overrideStatus, finishedScore) {
+    if (currentMode !== 'duel-online' || !params.duelId || !soloBoardState) return;
+    const cleared = soloBoardState.clearedCount;
+    const total = Math.max(1, soloBoardState.totalCount);
+    const pct = Math.round((cleared / total) * 100);
+    const remaining = soloBoardState.remainingCount();
+    const status = overrideStatus || (remaining <= 9 ? 'danger' : 'playing');
+    kit.postBridge(GAME_ID, 'duel-live-state', {
+      score: cleared,
+      progress: pct,
+      remaining,
+      status,
+      ...(typeof finishedScore === 'number' ? { finishedScore } : {}),
+      immediate: Boolean(force),
+    });
+  }
+
   function syncSoloHud() {
     if (!soloBoardState) return;
     dom.hudRemain.textContent = String(soloBoardState.remainingCount());
@@ -651,14 +673,31 @@
     dom.btnUndo.disabled = soloBoardState.boosters.undo <= 0;
     dom.btnShuffle.disabled = soloBoardState.boosters.shuffle <= 0;
 
-    if (currentMode === 'duel-seed') {
+    if (currentMode === 'duel-online') {
+      const total = Math.max(1, soloBoardState.totalCount);
+      const myCleared = soloBoardState.clearedCount;
+      const pct = Math.round((myCleared / total) * 100);
+      dom.seedProgress.style.width = `${pct}%`;
+      const tag =
+        rivalLive.status === 'finished'
+          ? `🏁 ${params.p2}已清盘`
+          : rivalLive.status === 'overflow'
+            ? `💥 ${params.p2}爆槽`
+            : rivalLive.status === 'danger'
+              ? `🔥 ${params.p2}快清盘`
+              : rivalLive.peerOnline
+                ? '⚡ 双机竞速中'
+                : '📡 等待对手进场';
+      dom.seedRivalText.textContent = `${params.p1} ${myCleared}/${total} VS ${rivalLive.score}/${total} ${params.p2} · ${tag}`;
+      pushOnlineRaceState(false);
+    } else if (currentMode === 'duel-seed') {
       const pct = Math.round((soloBoardState.clearedCount / soloBoardState.totalCount) * 100);
       dom.seedProgress.style.width = `${pct}%`;
       if (activeChallenge) {
         dom.seedRivalText.textContent = `挑战 ${activeChallenge.challenger}（用时 ${activeChallenge.score}s）· 已清 ${pct}%`;
       } else {
         dom.seedRivalText.textContent = params.duelId
-          ? `⚔️ 双人镜像 PK：${params.p1} VS ${params.p2} · 已清 ${pct}%`
+          ? `⚔️ 双机镜像 PK：${params.p1} VS ${params.p2} · 已清 ${pct}%`
           : `同局镜像挑战（种子 #${currentSeed % 10000}）· 已清 ${pct}%`;
       }
     }
@@ -700,81 +739,33 @@
     dom.btnModalShare.classList.add('hidden');
 
     if (opts.seed) currentSeed = opts.seed;
-    else if (mode !== 'duel-seed' || !opts.keepSeed) currentSeed = kit.randomSeed();
+    else if (!isDuelRaceMode() || !opts.keepSeed) currentSeed = kit.randomSeed();
     if (opts.clearChallenge) activeChallenge = null;
 
     if (mode === 'duel-local') {
-      dom.soloHud.classList.add('hidden');
-      dom.seedBanner.classList.add('hidden');
-      dom.soloStage.classList.add('hidden');
-      dom.soloTempRow.classList.add('hidden');
-      dom.soloDockWrap.classList.add('hidden');
-      dom.soloBoosters.classList.add('hidden');
-      dom.duelStage.classList.remove('hidden');
-
-      dom.p1NameLabel.textContent = params.p1;
-      dom.p2NameLabel.textContent = params.p2;
-      dom.divP1Name.textContent = params.p1;
-      dom.divP2Name.textContent = params.p2;
-      dom.p2Panel.classList.toggle('face-flip', faceFlip);
-
-      const duelCfg = { triples: 12, symbolCount: 6, cols: 5, rows: 3, layers: 3 };
-      const templateTiles = generateLayout(duelCfg, kit.createRng(currentSeed));
-
-      p1State = new StackBoard({
-        boardEl: dom.p1Board,
-        dockEl: dom.p1Dock,
-        toastEl: dom.p1Toast,
-        dockLimit: 6,
-        cols: duelCfg.cols,
-        rows: duelCfg.rows,
-        tiles: cloneTiles(templateTiles),
-        rng: kit.createRng(currentSeed + 1),
-        boosters: { moveout: 0, undo: 0, shuffle: 1 },
-        onUpdate: syncDuelHud,
-        onCombo: () => { if (p2State) p2State.applyFogAttack(2); },
-        onWin: () => finishDuel('p1', `${params.p1} 率先清空全部 36 张牌！`),
-        onLose: () => finishDuel('p2', `${params.p1} 卡槽爆满啦！`),
-      });
-
-      p2State = new StackBoard({
-        boardEl: dom.p2Board,
-        dockEl: dom.p2Dock,
-        toastEl: dom.p2Toast,
-        dockLimit: 6,
-        isFlipped: () => faceFlip,
-        cols: duelCfg.cols,
-        rows: duelCfg.rows,
-        tiles: cloneTiles(templateTiles),
-        rng: kit.createRng(currentSeed + 2),
-        boosters: { moveout: 0, undo: 0, shuffle: 1 },
-        onUpdate: syncDuelHud,
-        onCombo: () => { if (p1State) p1State.applyFogAttack(2); },
-        onWin: () => finishDuel('p2', `${params.p2} 率先清空全部 36 张牌！`),
-        onLose: () => finishDuel('p1', `${params.p2} 卡槽爆满啦！`),
-      });
-
-      syncDuelHud();
-      startClock();
-      return;
+      currentMode = 'solo';
     }
 
-    // Solo or Friend Seed PK
+    // Solo / Online Two-Phone Race / Friend Seed PK（全部采用各自手机全屏牌桌）
     dom.duelStage.classList.add('hidden');
     dom.soloHud.classList.remove('hidden');
     dom.soloStage.classList.remove('hidden');
     dom.soloDockWrap.classList.remove('hidden');
     dom.soloBoosters.classList.remove('hidden');
 
-    const isSeed = mode === 'duel-seed';
-    dom.seedBanner.classList.toggle('hidden', !isSeed);
+    const isOnline = currentMode === 'duel-online';
+    const isRace = isDuelRaceMode();
+    dom.seedBanner.classList.toggle('hidden', !isRace);
+    dom.btnModeDuel.classList.toggle('hidden', isOnline);
+    dom.btnRestart.classList.toggle('hidden', isOnline);
+    dom.btnSeedPk.classList.toggle('hidden', isOnline);
 
-    const cfg = isSeed
+    const cfg = isRace
       ? { triples: 15, symbolCount: 6, cols: 5, rows: 5, layers: 4 }
       : levelConfigFor(soloLevel);
 
-    dom.hudLevelText.textContent = isSeed ? '镜像 PK' : `第 ${soloLevel} 关`;
-    const layoutSeed = isSeed ? currentSeed : soloLevel * 9187 + 1337;
+    dom.hudLevelText.textContent = isOnline ? '双机竞速' : isRace ? '镜像 PK' : `第 ${soloLevel} 关`;
+    const layoutSeed = isRace ? currentSeed : soloLevel * 9187 + 1337;
     const tiles = generateLayout(cfg, kit.createRng(layoutSeed));
 
     soloBoardState = new StackBoard({
@@ -787,14 +778,52 @@
       rows: cfg.rows,
       tiles,
       rng: kit.createRng(layoutSeed + 7),
-      boosters: isSeed ? { moveout: 1, undo: 1, shuffle: 1 } : { moveout: 2, undo: 2, shuffle: 2 },
+      boosters: isRace ? { moveout: 1, undo: 1, shuffle: 1 } : { moveout: 2, undo: 2, shuffle: 2 },
       onUpdate: syncSoloHud,
+      onCombo: () => {
+        if (currentMode === 'duel-online' && params.duelId) {
+          kit.postBridge(GAME_ID, 'duel-attack', { kind: 'fog', power: 2 });
+          showToast(dom.soloToast, `☁️ 向 ${params.p2} 释放云雾干扰！`);
+        }
+      },
       onWin: () => finishSolo(true),
       onLose: () => finishSolo(false),
     });
 
     syncSoloHud();
+    if (isOnline) pushOnlineRaceState(true, 'playing');
     startClock();
+  }
+
+  function applyOnlineResolvedModal(payload) {
+    const myScore = typeof payload.myScore === 'number' ? payload.myScore : 0;
+    const rivalScore = typeof payload.rivalScore === 'number' ? payload.rivalScore : 0;
+    const outcome = payload.outcome || (myScore > rivalScore ? 'win' : myScore < rivalScore ? 'lose' : 'draw');
+    if (outcome === 'win') audio.playWin();
+    else audio.playLose();
+
+    dom.btnModalShare.classList.add('hidden');
+    dom.btnModalRevive.classList.add('hidden');
+    dom.modalBadge.textContent = '双机镜像竞速结算';
+    dom.modalTitle.textContent =
+      outcome === 'win'
+        ? '🏆 你赢得竞速胜利！'
+        : outcome === 'lose'
+          ? '惜败一筹！'
+          : '🤝 难分高下平局！';
+    dom.modalDesc.textContent =
+      outcome === 'win'
+        ? `你以综合分 ${myScore} : ${rivalScore} 战胜 ${params.p2}，战绩已同步至双人账簿！`
+        : outcome === 'lose'
+          ? `${params.p2} 以综合分 ${rivalScore} : ${myScore} 领先，再约一局复仇吧！`
+          : `双方打成平手（${myScore} 分），再来一局决出胜负！`;
+    renderStats([
+      { label: `${params.p1} 战绩分`, value: String(myScore) },
+      { label: `${params.p2} 战绩分`, value: String(rivalScore) },
+    ]);
+    dom.btnModalPrimary.textContent = '⚔️ 再约一局双机对战';
+    dom.btnModalSecondary.textContent = '返回游戏大厅';
+    dom.modal.classList.remove('hidden');
   }
 
   function finishSolo(won) {
@@ -804,6 +833,38 @@
 
     const cleared = soloBoardState ? soloBoardState.clearedCount : 0;
     const total = soloBoardState ? soloBoardState.totalCount : 1;
+
+    if (currentMode === 'duel-online' && params.duelId) {
+      if (won) audio.playWin();
+      else audio.playLose();
+      const duelScore = won ? Math.max(100, 1000 - elapsedSec * 5) : cleared;
+      pushOnlineRaceState(true, won ? 'finished' : 'overflow', duelScore);
+
+      dom.btnModalShare.classList.add('hidden');
+      dom.btnModalRevive.classList.add('hidden');
+      dom.modalBadge.textContent = '双机镜像竞速完赛';
+      dom.modalTitle.textContent = won ? `🐑 ${elapsedSec}s 极速清盘！` : '卡槽爆满啦';
+      dom.modalDesc.textContent = `你的成绩已实时上报，等待 ${params.p2} 完赛后立即公布胜负！`;
+      renderStats([
+        { label: '已消除', value: `${cleared}/${total}` },
+        { label: '用时', value: `${elapsedSec}s` },
+      ]);
+      dom.btnModalPrimary.textContent = '⚔️ 再约一局双机对战';
+      dom.btnModalSecondary.textContent = '返回游戏大厅';
+      dom.modal.classList.remove('hidden');
+
+      kit.postBridge(GAME_ID, 'duel-finish', {
+        mode: 'duel-online',
+        duelId: params.duelId,
+        p1Name: params.p1,
+        p2Name: params.p2,
+        p1Score: duelScore,
+        p2Score: 0,
+        score: duelScore,
+        winner: 'draw',
+      });
+      return;
+    }
 
     if (currentMode === 'duel-seed') {
       if (won) {
@@ -834,7 +895,7 @@
           { label: `${activeChallenge.challenger} 用时`, value: `${rivalTime}s` },
         ]);
         dom.btnModalPrimary.textContent = '同局再战一次';
-        dom.btnModalSecondary.textContent = '开启双人同屏竞速';
+        dom.btnModalSecondary.textContent = '📱 邀请双机实时对战';
 
         kit.postBridge(GAME_ID, 'duel-finish', {
           mode: 'duel-seed',
@@ -847,19 +908,19 @@
       } else {
         if (won) audio.playWin();
         else audio.playLose();
-        dom.modalBadge.textContent = params.duelId ? '双人成员镜像 PK 完赛' : '镜像挑战完成';
+        dom.modalBadge.textContent = params.duelId ? '双机镜像 PK 完赛' : '镜像挑战完成';
         dom.modalTitle.textContent = won ? `🐑 ${elapsedSec}s 极速清盘！` : '卡槽爆满啦';
         dom.modalDesc.textContent = params.duelId
           ? '本局成绩已自动上报，等待另一位记账成员完赛后即刻公布胜负！'
           : won
-            ? '复制下方同局挑战码发给好友，看看谁能更快清空同一副牌！'
+            ? '复制下方同局挑战码发给好友，看看谁能在自己手机上更快清空同一副牌！'
             : '差一点就能清盘，再试一次挑战更快速度吧！';
         renderStats([
           { label: '已消除', value: `${cleared}/${total}` },
           { label: '用时', value: `${elapsedSec}s` },
         ]);
         dom.btnModalPrimary.textContent = '再来一局';
-        dom.btnModalSecondary.textContent = '双人同屏竞速';
+        dom.btnModalSecondary.textContent = '📱 邀请双机实时对战';
 
         if (params.duelId) {
           const duelScore = won ? Math.max(100, 1000 - elapsedSec * 5) : cleared;
@@ -892,7 +953,7 @@
         { label: '已解锁关卡', value: `第 ${highestLevel} 关` },
       ]);
       dom.btnModalPrimary.textContent = `挑战第 ${soloLevel + 1} 关 →`;
-      dom.btnModalSecondary.textContent = '⚔️ 双人同屏竞速';
+      dom.btnModalSecondary.textContent = '📱 邀请双机实时对战';
     } else {
       audio.playLose();
       dom.modalBadge.textContent = '卡槽爆满';
@@ -906,7 +967,7 @@
         dom.btnModalRevive.classList.remove('hidden');
       }
       dom.btnModalPrimary.textContent = '重新挑战本关';
-      dom.btnModalSecondary.textContent = '⚔️ 双人同屏竞速';
+      dom.btnModalSecondary.textContent = '📱 邀请双机实时对战';
     }
 
     dom.modal.classList.remove('hidden');
@@ -951,9 +1012,15 @@
     audio.playTap();
     startMode(currentMode, { keepSeed: Boolean(activeChallenge) });
   });
-  dom.btnModeDuel.addEventListener('click', () => { audio.playTap(); startMode('duel-local'); });
+  dom.btnModeDuel.addEventListener('click', () => {
+    audio.playTap();
+    kit.postBridge(GAME_ID, 'request-duel', {});
+  });
   dom.btnBackSolo.addEventListener('click', () => { audio.playTap(); startMode('solo', { clearChallenge: true }); });
-  dom.btnDuelRestart.addEventListener('click', () => { audio.playTap(); startMode('duel-local'); });
+  dom.btnDuelRestart.addEventListener('click', () => {
+    audio.playTap();
+    kit.postBridge(GAME_ID, 'request-duel', {});
+  });
 
   dom.btnFlip.addEventListener('click', () => {
     audio.playTap();
@@ -990,6 +1057,10 @@
 
   dom.btnModalPrimary.addEventListener('click', () => {
     audio.playTap();
+    if (currentMode === 'duel-online') {
+      kit.postBridge(GAME_ID, 'request-duel', {});
+      return;
+    }
     if (currentMode === 'solo' && soloBoardState && soloBoardState.remainingCount() === 0) {
       soloLevel += 1;
     }
@@ -998,17 +1069,44 @@
 
   dom.btnModalSecondary.addEventListener('click', () => {
     audio.playTap();
-    if (currentMode === 'duel-local') startMode('solo', { clearChallenge: true });
-    else startMode('duel-local');
+    if (currentMode === 'duel-online') {
+      kit.postBridge(GAME_ID, 'request-exit', {});
+      return;
+    }
+    kit.postBridge(GAME_ID, 'request-duel', {});
   });
 
+  if (typeof kit.onHostMessage === 'function') {
+    kit.onHostMessage(GAME_ID, (type, payload) => {
+      if (currentMode !== 'duel-online') return;
+      if (type === 'duel-connection') {
+        rivalLive.peerOnline = Boolean(payload.peerOnline);
+        syncSoloHud();
+        return;
+      }
+      if (type === 'duel-remote-state') {
+        rivalLive.peerOnline = true;
+        if (typeof payload.score === 'number') rivalLive.score = payload.score;
+        if (typeof payload.progress === 'number') rivalLive.progress = payload.progress;
+        if (typeof payload.status === 'string') rivalLive.status = payload.status;
+        if (typeof payload.finishedScore === 'number') rivalLive.finishedScore = payload.finishedScore;
+        syncSoloHud();
+        return;
+      }
+      if (type === 'duel-remote-attack' && !roundOver && soloBoardState) {
+        soloBoardState.applyFogAttack(Math.max(1, Math.min(4, Number(payload.power) || 2)));
+        return;
+      }
+      if (type === 'duel-resolved') {
+        roundOver = true;
+        stopClock();
+        applyOnlineResolvedModal(payload);
+      }
+    });
+  }
+
   window.addEventListener('resize', () => {
-    if (currentMode === 'duel-local') {
-      p1State.layoutTiles();
-      p2State.layoutTiles();
-    } else {
-      soloBoardState.layoutTiles();
-    }
+    if (soloBoardState) soloBoardState.layoutTiles();
   });
 
   // Boot

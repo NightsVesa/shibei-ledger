@@ -1,6 +1,6 @@
 /* =========================================================
    霓虹冰球大作战 (Neon Air Hockey)
-   原生多点触控面对面双人对战 + 3 档智能 AI + 霓虹物理弹射 & 狂欢道具
+   双机实时联机对战（WebRTC P2P 直连 + HTTP 中继兜底） + 3 档智能 AI + 霓虹物理弹射 & 狂欢道具
    零外部依赖，严格符合同源静态 CSP。
    ========================================================= */
 (function (global) {
@@ -14,10 +14,15 @@
   const params = kit.parseParams();
   const audio = kit.createAudio('neon_hockey');
 
+  const isOnlineDuel = params.mode === 'duel-online' && Boolean(params.duelId);
+  const isHost = isOnlineDuel && params.role !== 'opponent';
+  const isGuest = isOnlineDuel && params.role === 'opponent';
+
   const dom = {
     canvas: document.getElementById('rink-canvas'),
     btnMode2P: document.getElementById('btn-mode-2p'),
     btnModeAI: document.getElementById('btn-mode-ai'),
+    onlineStatusPill: document.getElementById('online-status-pill'),
     aiLevelGroup: document.getElementById('ai-level-group'),
     btnAiEasy: document.getElementById('btn-ai-easy'),
     btnAiMid: document.getElementById('btn-ai-mid'),
@@ -44,7 +49,7 @@
   const rink = document.createElement('canvas');
   let rinkDirty = true;
 
-  // Logical rink dimensions (dynamically matched to canvas ratio for full-bleed crispness)
+  // Logical rink dimensions
   let W = 360;
   let H = 640;
   let PAD = 14;
@@ -52,12 +57,12 @@
   let BASE_MALLET_R = 29;
   let PUCK_R = 17;
 
-  let isTwoPlayer = params.mode !== 'solo';
   let aiDifficulty = 'mid'; // 'easy' | 'mid' | 'hard'
   let powerupsEnabled = true;
   let aiWinStreak = 0;
   let bestAiWins = kit.readBestNumber(WINS_KEY);
 
+  // p1 始终是当前手机屏幕下方（我方），p2 始终是屏幕上方（对手 / AI）
   let p1Score = 0;
   let p2Score = 0;
   let maxPuckSpeed = 0;
@@ -67,6 +72,14 @@
   let goalFlash = { color: '#38bdf8', alpha: 0 };
   let lastTs = 0;
   let rafId = 0;
+
+  // 双机联机状态
+  let netTransport = 'connecting'; // 'connecting' | 'p2p' | 'relay'
+  let peerOnline = false;
+  let waitingForPeer = isOnlineDuel;
+  let lastNetSendAt = 0;
+  let lastRemotePuckHit = 'none';
+  let remotePuckTarget = null;
 
   const p1 = {
     x: 180, y: 520, vx: 0, vy: 0,
@@ -112,6 +125,10 @@
     mid: { speed: 470, attackAggro: 0.72, error: 11 },
     hard: { speed: 690, attackAggro: 0.92, error: 3 },
   };
+
+  function clamp01(v) {
+    return Math.max(0, Math.min(1, v));
+  }
 
   function resize() {
     const rect = dom.canvas.getBoundingClientRect();
@@ -165,6 +182,11 @@
     }
   }
 
+  function hideBanner() {
+    clearTimeout(dom.centerBanner._t);
+    dom.centerBanner.classList.add('hidden');
+  }
+
   function spawnSparks(x, y, color, count, speedScale) {
     for (let i = 0; i < count; i += 1) {
       const ang = Math.random() * Math.PI * 2;
@@ -198,20 +220,40 @@
   }
 
   function syncTopBarUI() {
-    dom.btnMode2P.classList.toggle('active', isTwoPlayer);
-    dom.btnModeAI.classList.toggle('active', !isTwoPlayer);
-    dom.aiLevelGroup.classList.toggle('hidden', isTwoPlayer);
-
-    [dom.btnAiEasy, dom.btnAiMid, dom.btnAiHard].forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.diff === aiDifficulty);
-    });
+    if (isOnlineDuel) {
+      dom.btnModeAI.classList.add('hidden');
+      dom.btnMode2P.classList.add('hidden');
+      dom.aiLevelGroup.classList.add('hidden');
+      dom.btnRestart.classList.add('hidden');
+      dom.onlineStatusPill.classList.remove('hidden');
+      dom.onlineStatusPill.textContent =
+        netTransport === 'p2p'
+          ? '⚡ 实时直连'
+          : peerOnline
+            ? '🌐 联机同步'
+            : '📡 等待对手';
+      if (isGuest) {
+        dom.btnPowerups.classList.add('hidden');
+      }
+    } else {
+      dom.btnModeAI.classList.remove('hidden');
+      dom.btnMode2P.classList.remove('hidden');
+      dom.onlineStatusPill.classList.add('hidden');
+      dom.aiLevelGroup.classList.remove('hidden');
+      dom.btnRestart.classList.remove('hidden');
+      dom.btnModeAI.classList.add('active');
+      dom.btnMode2P.classList.remove('active');
+      [dom.btnAiEasy, dom.btnAiMid, dom.btnAiHard].forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.diff === aiDifficulty);
+      });
+    }
 
     dom.btnPowerups.classList.toggle('active', powerupsEnabled);
     dom.btnPowerups.textContent = powerupsEnabled ? '⚡道具开' : '⚡道具关';
     dom.btnSfx.textContent = audio.isEnabled() ? '🔊' : '🔇';
 
     dom.labelP1.textContent = `${params.p1} · ${p1Score}`;
-    const p2Title = isTwoPlayer
+    const p2Title = isOnlineDuel
       ? params.p2
       : aiDifficulty === 'easy'
         ? 'AI 新手'
@@ -220,7 +262,7 @@
           : 'AI 高手';
     dom.labelP2.textContent = `${p2Title} · ${p2Score}`;
     if (dom.hudP2) {
-      dom.hudP2.classList.toggle('face-flip', isTwoPlayer);
+      dom.hudP2.classList.remove('face-flip');
     }
     syncBuffChips();
   }
@@ -241,6 +283,66 @@
     dom.buffP2.classList.toggle('hidden', p2Text.length === 0);
   }
 
+  function emitHostSnapshot(force) {
+    if (!isHost) return;
+    const now = performance.now();
+    const minGap = netTransport === 'p2p' ? 25 : 80;
+    if (!force && now - lastNetSendAt < minGap) return;
+    lastNetSendAt = now;
+
+    kit.postBridge(GAME_ID, 'duel-rtc-send', {
+      mx: clamp01(p1.x / Math.max(1, W)),
+      my: clamp01(p1.y / Math.max(1, H)),
+      puck: {
+        x: clamp01(puck.x / Math.max(1, W)),
+        y: clamp01(puck.y / Math.max(1, H)),
+        vx: puck.vx / Math.max(1, W),
+        vy: puck.vy / Math.max(1, H),
+        lastHit: puck.lastHit,
+        turbo: Number(puck.turboTimer.toFixed(2)),
+      },
+      p1Score,
+      p2Score,
+      p1Big: Number(p1.bigTimer.toFixed(1)),
+      p2Big: Number(p2.bigTimer.toFixed(1)),
+      p1Wide: Number(p1.wideGoalTimer.toFixed(1)),
+      p2Wide: Number(p2.wideGoalTimer.toFixed(1)),
+      powerup: activePowerup
+        ? {
+            id: activePowerup.id,
+            x: clamp01(activePowerup.x / Math.max(1, W)),
+            y: clamp01(activePowerup.y / Math.max(1, H)),
+          }
+        : null,
+      paused: pauseTimer > 0 || waitingForPeer,
+      matchOver,
+      winner: matchOver ? (p1Score >= WIN_SCORE ? 'p1' : 'p2') : null,
+    });
+  }
+
+  function emitGuestInput(force) {
+    if (!isGuest) return;
+    const now = performance.now();
+    const minGap = netTransport === 'p2p' ? 25 : 80;
+    if (!force && now - lastNetSendAt < minGap) return;
+    lastNetSendAt = now;
+
+    // 客机在自己屏幕下方控制球拍，发给房主时做 180° 坐标映射到房主的上半场
+    kit.postBridge(GAME_ID, 'duel-rtc-send', {
+      mx: clamp01(1 - p1.tx / Math.max(1, W)),
+      my: clamp01(1 - p1.ty / Math.max(1, H)),
+    });
+  }
+
+  function activatePeerStart() {
+    if (!waitingForPeer) return;
+    waitingForPeer = false;
+    pauseTimer = 0.85;
+    audio.playCountdown(true);
+    showBanner('⚡ 对手已就位 · 开球！', 950);
+    if (isHost) emitHostSnapshot(true);
+  }
+
   function startMatch() {
     if (!rafId) {
       lastTs = 0;
@@ -257,69 +359,104 @@
     p2.bigTimer = 0; p2.wideGoalTimer = 0;
     activePowerup = null;
     powerupCooldown = 6;
+    remotePuckTarget = null;
     dom.modal.classList.add('hidden');
     syncTopBarUI();
-    // 单人模式会显示额外的难度栏，按切换后的实际可用空间设置球场和发球点。
     resize();
     resetPositions('center');
 
-    pauseTimer = 1.1;
+    if (isOnlineDuel) {
+      waitingForPeer = !peerOnline;
+      if (waitingForPeer) {
+        showBanner('📡 等待对手进场…');
+      } else {
+        pauseTimer = 0.9;
+        audio.playCountdown(true);
+        showBanner('GO! 开球', 950);
+      }
+      if (isHost) emitHostSnapshot(true);
+      if (isGuest) emitGuestInput(true);
+      return;
+    }
+
+    pauseTimer = 1.0;
     audio.playCountdown(true);
     showBanner('GO! 开球', 950);
   }
 
-  function handleGoal(scorer) {
-    if (matchOver) return;
+  function triggerGoalEffects(scorer) {
     rinkDirty = true;
-    if (scorer === 'p1') p1Score += 1;
-    else p2Score += 1;
-
     syncTopBarUI();
     audio.playGoal();
     shakeTimer = 0.35;
-    goalFlash = { color: scorer === 'p1' ? '#fb7185' : '#38bdf8', alpha: 0.42 };
-    spawnSparks(puck.x, scorer === 'p1' ? PAD + 8 : H - PAD - 8, scorer === 'p1' ? '#fb7185' : '#38bdf8', 26, 1.3);
-    spawnRing(puck.x, scorer === 'p1' ? PAD + 8 : H - PAD - 8, scorer === 'p1' ? '#fb7185' : '#38bdf8', 110);
+    const isMyGoal = scorer === 'p1';
+    const color = isMyGoal ? '#fb7185' : '#38bdf8';
+    goalFlash = { color, alpha: 0.42 };
+    spawnSparks(puck.x, isMyGoal ? PAD + 8 : H - PAD - 8, color, 26, 1.3);
+    spawnRing(puck.x, isMyGoal ? PAD + 8 : H - PAD - 8, color, 110);
+  }
+
+  function handleGoal(scorer) {
+    if (matchOver) return;
+    if (scorer === 'p1') p1Score += 1;
+    else p2Score += 1;
+
+    triggerGoalEffects(scorer);
+
+    if (isHost) {
+      kit.postBridge(GAME_ID, 'duel-live-state', {
+        score: p1Score,
+        progress: Math.round((p1Score / WIN_SCORE) * 100),
+        status: 'playing',
+        immediate: true,
+      });
+    }
 
     if (p1Score >= WIN_SCORE || p2Score >= WIN_SCORE) {
       finishMatch(p1Score >= WIN_SCORE ? 'p1' : 'p2');
       return;
     }
 
-    const who = scorer === 'p1' ? params.p1 : (isTwoPlayer ? params.p2 : 'AI');
+    const who = scorer === 'p1' ? params.p1 : (isOnlineDuel ? params.p2 : 'AI');
     showBanner(`GOAL! ${who} +1`, 1050);
     resetPositions(scorer === 'p1' ? 'p2' : 'p1');
     pauseTimer = 0.95;
+    if (isHost) emitHostSnapshot(true);
   }
 
-  function finishMatch(winner) {
+  function finishMatch(winner, skipBridgeSubmit) {
+    if (matchOver) return;
     matchOver = true;
-    const p2Name = isTwoPlayer ? params.p2 : 'AI 对手';
+    hideBanner();
+    const p2Name = isOnlineDuel ? params.p2 : 'AI 对手';
     const winnerName = winner === 'p1' ? params.p1 : p2Name;
 
     if (winner === 'p1') {
       audio.playWin();
-      if (!isTwoPlayer) {
+      if (!isOnlineDuel) {
         aiWinStreak += 1;
         bestAiWins = kit.saveBestNumber(WINS_KEY, aiWinStreak);
       }
     } else {
       audio.playLose();
-      if (!isTwoPlayer) aiWinStreak = 0;
+      if (!isOnlineDuel) aiWinStreak = 0;
     }
 
-    dom.modalBadge.textContent = isTwoPlayer ? '2P NEON DUEL' : 'SOLO AI MATCH';
-    dom.modalTitle.textContent = `🏆 ${winnerName} 获胜！`;
-    dom.modalDesc.textContent = isTwoPlayer
-      ? `${params.p1} 与 ${params.p2} 奉献了一场高燃霓虹对决！`
+    dom.modalBadge.textContent = isOnlineDuel ? '双机实时冰球结算' : 'SOLO AI MATCH';
+    dom.modalTitle.textContent =
+      isOnlineDuel
+        ? (winner === 'p1' ? '🏆 你赢得了胜利！' : `🏆 ${winnerName} 获胜！`)
+        : `🏆 ${winnerName} 获胜！`;
+    dom.modalDesc.textContent = isOnlineDuel
+      ? `${params.p1} ${p1Score} : ${p2Score} ${params.p2}，战绩已同步至双人账簿！`
       : winner === 'p1'
         ? `击败 ${p2Name}！当前 AI 连胜 ${aiWinStreak} 场（最高 ${bestAiWins} 连胜）。`
         : 'AI 险胜一筹，调整手感立刻复仇！';
 
     dom.modalStats.innerHTML = '';
     const stats = [
-      { label: '最终比分', value: `${p1Score} : ${p2Score}` },
-      { label: '最高球速', value: `${Math.round(maxPuckSpeed)} px/s` },
+      { label: `${params.p1} 得分`, value: String(p1Score) },
+      { label: `${p2Name} 得分`, value: String(p2Score) },
     ];
     stats.forEach((s) => {
       const box = document.createElement('div');
@@ -333,12 +470,22 @@
       dom.modalStats.appendChild(box);
     });
 
-    dom.btnSwitchMode.textContent = isTwoPlayer ? '切到单人挑战 AI' : '切到双人面对面对战';
+    if (isOnlineDuel) {
+      dom.btnRematch.textContent = '⚔️ 再约一局双机对战';
+      dom.btnSwitchMode.textContent = '返回小游戏大厅';
+    } else {
+      dom.btnRematch.textContent = '⚔️ 再来一局';
+      dom.btnSwitchMode.textContent = '📱 邀请好友双机对战';
+    }
     dom.modal.classList.remove('hidden');
 
-    if (isTwoPlayer) {
+    if (isHost) {
+      emitHostSnapshot(true);
+    }
+
+    if (isHost && !skipBridgeSubmit) {
       kit.postBridge(GAME_ID, 'duel-finish', {
-        mode: 'duel-local',
+        mode: 'duel-online',
         duelId: params.duelId || undefined,
         p1Name: params.p1,
         p2Name: params.p2,
@@ -349,7 +496,7 @@
     }
   }
 
-  // ===== Multi-Touch & Pointer Controls =====
+  // ===== Pointer Controls (Bottom half ONLY — each phone operates its own side!) =====
   function canvasPoint(e) {
     const rect = dom.canvas.getBoundingClientRect();
     return {
@@ -362,42 +509,28 @@
     if (matchOver) return;
     audio.unlock();
     const pt = canvasPoint(e);
-    if (pt.y >= H * 0.5) {
-      if (p1.pointerId === null) {
-        p1.pointerId = e.pointerId;
-        p1.tx = pt.x;
-        p1.ty = pt.y;
-        clampMallet(p1, true);
-        try { dom.canvas.setPointerCapture(e.pointerId); } catch (_) {}
-      }
-    } else if (isTwoPlayer) {
-      if (p2.pointerId === null) {
-        p2.pointerId = e.pointerId;
-        p2.tx = pt.x;
-        p2.ty = pt.y;
-        clampMallet(p2, false);
-        try { dom.canvas.setPointerCapture(e.pointerId); } catch (_) {}
-      }
+    if (p1.pointerId === null) {
+      p1.pointerId = e.pointerId;
+      p1.tx = pt.x;
+      p1.ty = Math.max(H * 0.5 + p1.r + 3, pt.y);
+      clampMallet(p1, true);
+      try { dom.canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      if (isGuest) emitGuestInput(true);
     }
   });
 
   dom.canvas.addEventListener('pointermove', (e) => {
     if (matchOver) return;
+    if (e.pointerId !== p1.pointerId) return;
     const pt = canvasPoint(e);
-    if (e.pointerId === p1.pointerId) {
-      p1.tx = pt.x;
-      p1.ty = pt.y;
-      clampMallet(p1, true);
-    } else if (isTwoPlayer && e.pointerId === p2.pointerId) {
-      p2.tx = pt.x;
-      p2.ty = pt.y;
-      clampMallet(p2, false);
-    }
+    p1.tx = pt.x;
+    p1.ty = Math.max(H * 0.5 + p1.r + 3, pt.y);
+    clampMallet(p1, true);
+    if (isGuest) emitGuestInput(false);
   });
 
   function releasePointer(e) {
     if (e.pointerId === p1.pointerId) p1.pointerId = null;
-    if (e.pointerId === p2.pointerId) p2.pointerId = null;
   }
 
   dom.canvas.addEventListener('pointerup', releasePointer);
@@ -413,7 +546,6 @@
     const comingUp = puck.vy < -15;
 
     if (puckInTop) {
-      // Attack the puck if it's in front of AI, otherwise wrap behind it to avoid own-goal!
       if (puck.y >= p2.y - 6) {
         targetX = puck.x + Math.sin(performance.now() * 0.004) * prof.error;
         targetY = Math.min(H * 0.5 - p2.r - 4, puck.y + 8);
@@ -422,7 +554,6 @@
         targetY = Math.max(PAD + p2.r + 6, puck.y - 24);
       }
     } else if (comingUp) {
-      // Predict intercept X
       const timeToReach = Math.max(0, (puck.y - (PAD + p2.r + 42)) / Math.max(40, -puck.vy));
       let predX = puck.x + puck.vx * timeToReach * prof.attackAggro;
       while (predX < PAD || predX > W - PAD) {
@@ -448,7 +579,7 @@
     clampMallet(p2, false);
   }
 
-  // ===== Physics Step =====
+  // ===== Physics Step (Solo AI & Online Host) =====
   function collideMallet(m, who) {
     const dx = puck.x - m.x;
     const dy = puck.y - m.y;
@@ -460,12 +591,10 @@
     const nx = dx / dist;
     const ny = dy / dist;
 
-    // Separate overlap cleanly
     const overlap = minDist - dist;
     puck.x += nx * (overlap + 0.8);
     puck.y += ny * (overlap + 0.8);
 
-    // Relative velocity along normal
     const rvx = puck.vx - m.vx;
     const rvy = puck.vy - m.vy;
     const vn = rvx * nx + rvy * ny;
@@ -480,7 +609,6 @@
       puck.vy += ny * 160 + m.vy * 0.45;
     }
 
-    // Enforce crisp minimum bounce and cap max speed
     const spd = Math.hypot(puck.vx, puck.vy);
     const maxSpd = puck.turboTimer > 0 ? 1280 : 1020;
     const minSpd = 210;
@@ -519,7 +647,7 @@
       self.bigTimer = 7.5;
       self.r = BASE_MALLET_R * 1.32;
       clampMallet(self, owner === 'p1');
-      showBanner(`🛡️ ${owner === 'p1' ? params.p1 : (isTwoPlayer ? params.p2 : 'AI')} 巨型球拍！`, 950);
+      showBanner(`🛡️ ${owner === 'p1' ? params.p1 : (isOnlineDuel ? params.p2 : 'AI')} 巨型球拍！`, 950);
     } else if (pu.id === 'wide') {
       opp.wideGoalTimer = 7.5;
       showBanner('🎯 对手球门变宽！', 950);
@@ -531,24 +659,62 @@
     syncBuffChips();
   }
 
-  function step(dt) {
+  function stepGuest(dt) {
     if (shakeTimer > 0) shakeTimer = Math.max(0, shakeTimer - dt);
 
-    // Keyboard movement
+    // 客机本地键盘控制己方球拍
     const kbSpeed = 520 * dt;
-    if (keys.a) p1.tx -= kbSpeed;
-    if (keys.d) p1.tx += kbSpeed;
-    if (keys.w) p1.ty -= kbSpeed;
-    if (keys.s) p1.ty += kbSpeed;
+    if (keys.a || keys.left) p1.tx -= kbSpeed;
+    if (keys.d || keys.right) p1.tx += kbSpeed;
+    if (keys.w || keys.up) p1.ty -= kbSpeed;
+    if (keys.s || keys.down) p1.ty += kbSpeed;
     clampMallet(p1, true);
 
-    if (isTwoPlayer) {
-      if (keys.left) p2.tx -= kbSpeed;
-      if (keys.right) p2.tx += kbSpeed;
-      if (keys.up) p2.ty -= kbSpeed;
-      if (keys.down) p2.ty += kbSpeed;
-      clampMallet(p2, false);
-    } else if (!matchOver && pauseTimer <= 0) {
+    const selfLerp = Math.min(1, dt * 32);
+    const oppLerp = Math.min(1, dt * 20);
+    p1.x += (p1.tx - p1.x) * selfLerp;
+    p1.y += (p1.ty - p1.y) * selfLerp;
+    p2.x += (p2.tx - p2.x) * oppLerp;
+    p2.y += (p2.ty - p2.y) * oppLerp;
+
+    if (activePowerup) activePowerup.phase += dt * 4;
+
+    if (!matchOver && !waitingForPeer) {
+      // 本地速度外推 + 平滑逼近房主权威球位，避免帧间抖动
+      puck.x += puck.vx * dt;
+      puck.y += puck.vy * dt;
+      if (remotePuckTarget) {
+        const blend = Math.min(1, dt * 18);
+        puck.x += (remotePuckTarget.x - puck.x) * blend;
+        puck.y += (remotePuckTarget.y - puck.y) * blend;
+      }
+      puck.x = Math.max(PAD + PUCK_R, Math.min(W - PAD - PUCK_R, puck.x));
+      puck.y = Math.max(PAD + PUCK_R, Math.min(H - PAD - PUCK_R, puck.y));
+      puck.trail.push({ x: puck.x, y: puck.y });
+      if (puck.trail.length > 14) puck.trail.shift();
+      emitGuestInput(false);
+    }
+
+    updateFx(dt);
+  }
+
+  function step(dt) {
+    if (isGuest) {
+      stepGuest(dt);
+      return;
+    }
+
+    if (shakeTimer > 0) shakeTimer = Math.max(0, shakeTimer - dt);
+
+    // Local player keyboard movement (WASD or Arrow keys)
+    const kbSpeed = 520 * dt;
+    if (keys.a || keys.left) p1.tx -= kbSpeed;
+    if (keys.d || keys.right) p1.tx += kbSpeed;
+    if (keys.w || keys.up) p1.ty -= kbSpeed;
+    if (keys.s || keys.down) p1.ty += kbSpeed;
+    clampMallet(p1, true);
+
+    if (!isOnlineDuel && !matchOver && pauseTimer <= 0) {
       updateAI(dt);
     }
 
@@ -575,7 +741,6 @@
     if (puck.turboTimer > 0) puck.turboTimer = Math.max(0, puck.turboTimer - dt);
     if (buffChanged) syncBuffChips();
 
-    // Smoothly move mallets & compute true velocity
     const prevP1X = p1.x, prevP1Y = p1.y;
     const prevP2X = p2.x, prevP2Y = p2.y;
     const lerp = Math.min(1, dt * 30);
@@ -593,9 +758,16 @@
       return;
     }
 
+    if (waitingForPeer) {
+      updateFx(dt);
+      emitHostSnapshot(false);
+      return;
+    }
+
     if (pauseTimer > 0) {
       pauseTimer = Math.max(0, pauseTimer - dt);
       updateFx(dt);
+      if (isHost) emitHostSnapshot(false);
       return;
     }
 
@@ -629,11 +801,9 @@
     for (let s = 0; s < subSteps; s += 1) {
       puck.x += puck.vx * subDt;
       puck.y += puck.vy * subDt;
-      // Low air-table friction
       puck.vx *= 0.9992;
       puck.vy *= 0.9992;
 
-      // Side wall bounce
       if (puck.x - PUCK_R < PAD) {
         puck.x = PAD + PUCK_R;
         puck.vx = Math.abs(puck.vx) * 0.94;
@@ -646,7 +816,6 @@
         spawnSparks(W - PAD, puck.y, '#94a3b8', 5, 0.5);
       }
 
-      // Top wall / P2 goal check
       const inP2Goal = Math.abs(puck.x - W * 0.5) < p2GoalHalf - PUCK_R * 0.25;
       if (puck.y - PUCK_R < PAD) {
         if (inP2Goal) {
@@ -662,7 +831,6 @@
         }
       }
 
-      // Bottom wall / P1 goal check
       const inP1Goal = Math.abs(puck.x - W * 0.5) < p1GoalHalf - PUCK_R * 0.25;
       if (puck.y + PUCK_R > H - PAD) {
         if (inP1Goal) {
@@ -681,7 +849,6 @@
       collideMallet(p1, 'p1');
       collideMallet(p2, 'p2');
 
-      // Powerup pickup
       if (activePowerup) {
         const pdx = puck.x - activePowerup.x;
         const pdy = puck.y - activePowerup.y;
@@ -694,11 +861,11 @@
       }
     }
 
-    // Record puck trail
     puck.trail.push({ x: puck.x, y: puck.y });
     if (puck.trail.length > 14) puck.trail.shift();
 
     updateFx(dt);
+    if (isHost) emitHostSnapshot(false);
   }
 
   function updateFx(dt) {
@@ -728,7 +895,6 @@
     ctx.shadowBlur = 18;
     ctx.shadowColor = glow;
 
-    // Outer neon ring
     ctx.beginPath();
     ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
     ctx.fillStyle = '#0f172a';
@@ -737,7 +903,6 @@
     ctx.strokeStyle = primary;
     ctx.stroke();
 
-    // Inner glowing grip knob
     ctx.beginPath();
     ctx.arc(m.x, m.y, m.r * 0.45, 0, Math.PI * 2);
     ctx.fillStyle = primary;
@@ -747,110 +912,91 @@
     ctx.arc(m.x - m.r * 0.12, m.y - m.r * 0.12, m.r * 0.16, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(255,255,255,0.65)';
     ctx.fill();
-    // Goal flash overlay
-    if (goalFlash.alpha > 0.01) {
-      ctx.save();
-      ctx.fillStyle = goalFlash.color;
-      ctx.globalAlpha = goalFlash.alpha;
-      ctx.fillRect(0, 0, W, H);
-      ctx.restore();
-    }
-
     ctx.restore();
   }
 
-  // 冰面、比分和发光边框仅在尺寸、模式、比分或球门宽度变化时重绘。
-  function paintRink(ctx, dpr, p1GoalHalf, p2GoalHalf) {
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
+  function paintRink(rctx, dpr, p1GoalHalf, p2GoalHalf) {
+    rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    rctx.clearRect(0, 0, W, H);
 
-    // Rink surface subtle grid
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.05)';
-    ctx.lineWidth = 1;
+    rctx.strokeStyle = 'rgba(148, 163, 184, 0.05)';
+    rctx.lineWidth = 1;
     for (let gx = PAD; gx < W - PAD; gx += 32) {
-      ctx.beginPath(); ctx.moveTo(gx, PAD); ctx.lineTo(gx, H - PAD); ctx.stroke();
+      rctx.beginPath(); rctx.moveTo(gx, PAD); rctx.lineTo(gx, H - PAD); rctx.stroke();
     }
     for (let gy = PAD; gy < H - PAD; gy += 32) {
-      ctx.beginPath(); ctx.moveTo(PAD, gy); ctx.lineTo(W - PAD, gy); ctx.stroke();
+      rctx.beginPath(); rctx.moveTo(PAD, gy); rctx.lineTo(W - PAD, gy); rctx.stroke();
     }
 
-    // Giant watermark scoreboard on ice (top half rotated 180° in 2P face-to-face mode!)
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `900 ${Math.round(Math.min(W, H) * 0.19)}px sans-serif`;
+    // Watermark scores (both upright since each phone faces its own player!)
+    rctx.save();
+    rctx.textAlign = 'center';
+    rctx.textBaseline = 'middle';
+    rctx.font = `900 ${Math.round(Math.min(W, H) * 0.19)}px sans-serif`;
 
-    ctx.save();
-    ctx.translate(W * 0.5, H * 0.31);
-    if (isTwoPlayer) ctx.rotate(Math.PI);
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
-    ctx.fillText(String(p2Score), 0, 0);
-    ctx.restore();
+    rctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+    rctx.fillText(String(p2Score), W * 0.5, H * 0.31);
 
-    ctx.fillStyle = 'rgba(251, 113, 133, 0.14)';
-    ctx.fillText(String(p1Score), W * 0.5, H * 0.69);
-    ctx.restore();
+    rctx.fillStyle = 'rgba(251, 113, 133, 0.14)';
+    rctx.fillText(String(p1Score), W * 0.5, H * 0.69);
+    rctx.restore();
 
-    // Center line & circle
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(PAD, H * 0.5);
-    ctx.lineTo(W - PAD, H * 0.5);
-    ctx.stroke();
+    rctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    rctx.lineWidth = 2;
+    rctx.beginPath();
+    rctx.moveTo(PAD, H * 0.5);
+    rctx.lineTo(W - PAD, H * 0.5);
+    rctx.stroke();
 
-    ctx.beginPath();
-    ctx.arc(W * 0.5, H * 0.5, Math.min(W, H) * 0.14, 0, Math.PI * 2);
-    ctx.stroke();
+    rctx.beginPath();
+    rctx.arc(W * 0.5, H * 0.5, Math.min(W, H) * 0.14, 0, Math.PI * 2);
+    rctx.stroke();
 
-    // Top half border (Cyan)
-    ctx.save();
-    ctx.lineWidth = 4;
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#38bdf8';
-    ctx.shadowBlur = 12;
-    ctx.shadowColor = '#0ea5e9';
-    ctx.beginPath();
-    ctx.moveTo(PAD, H * 0.5);
-    ctx.lineTo(PAD, PAD);
-    ctx.lineTo(W * 0.5 - p2GoalHalf, PAD);
-    ctx.moveTo(W * 0.5 + p2GoalHalf, PAD);
-    ctx.lineTo(W - PAD, PAD);
-    ctx.lineTo(W - PAD, H * 0.5);
-    ctx.stroke();
+    // Top half border (Opponent Cyan)
+    rctx.save();
+    rctx.lineWidth = 4;
+    rctx.lineCap = 'round';
+    rctx.strokeStyle = '#38bdf8';
+    rctx.shadowBlur = 12;
+    rctx.shadowColor = '#0ea5e9';
+    rctx.beginPath();
+    rctx.moveTo(PAD, H * 0.5);
+    rctx.lineTo(PAD, PAD);
+    rctx.lineTo(W * 0.5 - p2GoalHalf, PAD);
+    rctx.moveTo(W * 0.5 + p2GoalHalf, PAD);
+    rctx.lineTo(W - PAD, PAD);
+    rctx.lineTo(W - PAD, H * 0.5);
+    rctx.stroke();
 
-    // Top Goal Crease
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
-    ctx.beginPath();
-    ctx.arc(W * 0.5, PAD, p2GoalHalf, 0, Math.PI);
-    ctx.stroke();
-    ctx.restore();
+    rctx.lineWidth = 2;
+    rctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    rctx.beginPath();
+    rctx.arc(W * 0.5, PAD, p2GoalHalf, 0, Math.PI);
+    rctx.stroke();
+    rctx.restore();
 
-    // Bottom half border (Coral Pink)
-    ctx.save();
-    ctx.lineWidth = 4;
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#fb7185';
-    ctx.shadowBlur = 12;
-    ctx.shadowColor = '#f43f5e';
-    ctx.beginPath();
-    ctx.moveTo(PAD, H * 0.5);
-    ctx.lineTo(PAD, H - PAD);
-    ctx.lineTo(W * 0.5 - p1GoalHalf, H - PAD);
-    ctx.moveTo(W * 0.5 + p1GoalHalf, H - PAD);
-    ctx.lineTo(W - PAD, H - PAD);
-    ctx.lineTo(W - PAD, H * 0.5);
-    ctx.stroke();
+    // Bottom half border (Self Coral Pink)
+    rctx.save();
+    rctx.lineWidth = 4;
+    rctx.lineCap = 'round';
+    rctx.strokeStyle = '#fb7185';
+    rctx.shadowBlur = 12;
+    rctx.shadowColor = '#f43f5e';
+    rctx.beginPath();
+    rctx.moveTo(PAD, H * 0.5);
+    rctx.lineTo(PAD, H - PAD);
+    rctx.lineTo(W * 0.5 - p1GoalHalf, H - PAD);
+    rctx.moveTo(W * 0.5 + p1GoalHalf, H - PAD);
+    rctx.lineTo(W - PAD, H - PAD);
+    rctx.lineTo(W - PAD, H * 0.5);
+    rctx.stroke();
 
-    // Bottom Goal Crease
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = 'rgba(251, 113, 133, 0.45)';
-    ctx.beginPath();
-    ctx.arc(W * 0.5, H - PAD, p1GoalHalf, Math.PI, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-
+    rctx.lineWidth = 2;
+    rctx.strokeStyle = 'rgba(251, 113, 133, 0.45)';
+    rctx.beginPath();
+    rctx.arc(W * 0.5, H - PAD, p1GoalHalf, Math.PI, Math.PI * 2);
+    rctx.stroke();
+    rctx.restore();
   }
 
   function render() {
@@ -870,7 +1016,6 @@
     }
     ctx.drawImage(rink, 0, 0, W, H);
 
-    // Goal laser glow pulse at both goal mouths
     const laserPulse = 0.32 + Math.sin(performance.now() * 0.006) * 0.16;
     ctx.save();
     ctx.lineWidth = 3;
@@ -888,7 +1033,6 @@
     ctx.stroke();
     ctx.restore();
 
-    // Active Powerup Orb
     if (activePowerup) {
       const pulse = 1 + Math.sin(activePowerup.phase) * 0.1;
       ctx.save();
@@ -911,7 +1055,6 @@
       ctx.restore();
     }
 
-    // Shockwave rings
     for (const rg of rings) {
       ctx.save();
       ctx.globalAlpha = Math.max(0, rg.life / rg.maxLife) * 0.7;
@@ -923,7 +1066,6 @@
       ctx.restore();
     }
 
-    // Puck comet trail
     const puckColor =
       puck.turboTimer > 0
         ? '#facc15'
@@ -944,7 +1086,6 @@
     }
     ctx.globalAlpha = 1;
 
-    // Puck body
     ctx.save();
     ctx.shadowBlur = puck.turboTimer > 0 ? 24 : 14;
     ctx.shadowColor = puckColor;
@@ -957,11 +1098,9 @@
     ctx.stroke();
     ctx.restore();
 
-    // Mallets
     drawMallet(p2, '#38bdf8', '#0ea5e9');
     drawMallet(p1, '#fb7185', '#f43f5e');
 
-    // Sparks
     for (const sp of sparks) {
       ctx.save();
       ctx.globalAlpha = Math.max(0, sp.life / sp.maxLife);
@@ -972,7 +1111,6 @@
       ctx.restore();
     }
 
-    // Goal flash overlay
     if (goalFlash.alpha > 0.01) {
       ctx.save();
       ctx.fillStyle = goalFlash.color;
@@ -994,16 +1132,140 @@
       ? requestAnimationFrame(loop) : 0;
   }
 
+  // ===== Two-Phone Host Shell Messages =====
+  if (isOnlineDuel && typeof kit.onHostMessage === 'function') {
+    kit.onHostMessage(GAME_ID, (type, payload) => {
+      if (type === 'duel-connection') {
+        netTransport = payload.transport || netTransport;
+        const wasOnline = peerOnline;
+        peerOnline = Boolean(payload.peerOnline);
+        syncTopBarUI();
+        if (peerOnline && !wasOnline) {
+          activatePeerStart();
+        }
+        return;
+      }
+
+      if (type === 'duel-rtc-msg') {
+        if (!peerOnline) {
+          peerOnline = true;
+          syncTopBarUI();
+        }
+        if (waitingForPeer) {
+          activatePeerStart();
+        }
+
+        if (isHost) {
+          // 房主接收客机的球拍目标位置（已在房主上半场坐标系内）
+          if (typeof payload.mx === 'number' && typeof payload.my === 'number') {
+            p2.tx = clamp01(payload.mx) * W;
+            p2.ty = clamp01(payload.my) * H;
+            clampMallet(p2, false);
+          }
+          return;
+        }
+
+        if (isGuest) {
+          // 客机接收房主权威冰球与对手状态，并做 180° 翻转映射到己方屏幕
+          if (typeof payload.mx === 'number' && typeof payload.my === 'number') {
+            p2.tx = clamp01(1 - payload.mx) * W;
+            p2.ty = clamp01(1 - payload.my) * H;
+            clampMallet(p2, false);
+          }
+
+          if (payload.puck && typeof payload.puck === 'object') {
+            const rp = payload.puck;
+            const gx = clamp01(1 - rp.x) * W;
+            const gy = clamp01(1 - rp.y) * H;
+            const gvx = -(Number(rp.vx) || 0) * W;
+            const gvy = -(Number(rp.vy) || 0) * H;
+            const mappedHit = rp.lastHit === 'p1' ? 'p2' : rp.lastHit === 'p2' ? 'p1' : 'none';
+            if (mappedHit !== 'none' && mappedHit !== lastRemotePuckHit) {
+              lastRemotePuckHit = mappedHit;
+              audio.playHit(0.55);
+              spawnSparks(gx, gy, mappedHit === 'p1' ? '#fb7185' : '#38bdf8', 8, 0.8);
+            }
+            puck.vx = gvx;
+            puck.vy = gvy;
+            puck.lastHit = mappedHit;
+            puck.turboTimer = Number(rp.turbo) || 0;
+            if (!remotePuckTarget || Math.hypot(gx - puck.x, gy - puck.y) > W * 0.28) {
+              puck.x = gx;
+              puck.y = gy;
+            }
+            remotePuckTarget = { x: gx, y: gy };
+          }
+
+          // 客机比分：客机自身(p1) 对应房主的 p2Score；客机对手(p2) 对应房主的 p1Score
+          const nextMyScore = typeof payload.p2Score === 'number' ? payload.p2Score : p1Score;
+          const nextOppScore = typeof payload.p1Score === 'number' ? payload.p1Score : p2Score;
+          if (nextMyScore !== p1Score || nextOppScore !== p2Score) {
+            const scorer = nextMyScore > p1Score ? 'p1' : 'p2';
+            p1Score = nextMyScore;
+            p2Score = nextOppScore;
+            triggerGoalEffects(scorer);
+            if (!payload.matchOver) {
+              showBanner(`GOAL! ${scorer === 'p1' ? params.p1 : params.p2} +1`, 950);
+            }
+          }
+
+          const nextMyBig = typeof payload.p2Big === 'number' ? payload.p2Big : 0;
+          const nextOppBig = typeof payload.p1Big === 'number' ? payload.p1Big : 0;
+          const nextMyWide = typeof payload.p2Wide === 'number' ? payload.p2Wide : 0;
+          const nextOppWide = typeof payload.p1Wide === 'number' ? payload.p1Wide : 0;
+          if (
+            (p1.wideGoalTimer > 0) !== (nextMyWide > 0) ||
+            (p2.wideGoalTimer > 0) !== (nextOppWide > 0)
+          ) {
+            rinkDirty = true;
+          }
+          p1.bigTimer = nextMyBig;
+          p2.bigTimer = nextOppBig;
+          p1.wideGoalTimer = nextMyWide;
+          p2.wideGoalTimer = nextOppWide;
+          p1.r = p1.bigTimer > 0 ? BASE_MALLET_R * 1.32 : BASE_MALLET_R;
+          p2.r = p2.bigTimer > 0 ? BASE_MALLET_R * 1.32 : BASE_MALLET_R;
+          syncBuffChips();
+
+          if (payload.powerup && typeof payload.powerup === 'object') {
+            const meta = POWERUP_TYPES.find((t) => t.id === payload.powerup.id) || POWERUP_TYPES[0];
+            activePowerup = {
+              ...meta,
+              x: clamp01(1 - payload.powerup.x) * W,
+              y: clamp01(1 - payload.powerup.y) * H,
+              r: 18,
+              phase: activePowerup ? activePowerup.phase : 0,
+            };
+          } else if (payload.powerup === null) {
+            activePowerup = null;
+          }
+
+          if (payload.matchOver && !matchOver) {
+            const guestWinner = payload.winner === 'p2' ? 'p1' : 'p2';
+            finishMatch(guestWinner, true);
+          }
+        }
+        return;
+      }
+
+      if (type === 'duel-resolved' && !matchOver) {
+        p1Score = typeof payload.myScore === 'number' ? payload.myScore : p1Score;
+        p2Score = typeof payload.rivalScore === 'number' ? payload.rivalScore : p2Score;
+        rinkDirty = true;
+        syncTopBarUI();
+        finishMatch(payload.outcome === 'win' ? 'p1' : 'p2', true);
+      }
+    });
+  }
+
   // ===== Button & Keyboard Bindings =====
   dom.btnMode2P.addEventListener('click', () => {
     audio.playTap();
-    isTwoPlayer = true;
-    startMatch();
+    kit.postBridge(GAME_ID, 'request-duel', {});
   });
 
   dom.btnModeAI.addEventListener('click', () => {
     audio.playTap();
-    isTwoPlayer = false;
     startMatch();
   });
 
@@ -1034,13 +1296,20 @@
 
   dom.btnRematch.addEventListener('click', () => {
     audio.playTap();
-    startMatch();
+    if (isOnlineDuel) {
+      kit.postBridge(GAME_ID, 'request-duel', {});
+    } else {
+      startMatch();
+    }
   });
 
   dom.btnSwitchMode.addEventListener('click', () => {
     audio.playTap();
-    isTwoPlayer = !isTwoPlayer;
-    startMatch();
+    if (isOnlineDuel) {
+      kit.postBridge(GAME_ID, 'request-exit', {});
+    } else {
+      kit.postBridge(GAME_ID, 'request-duel', {});
+    }
   });
 
   window.addEventListener('keydown', (e) => {
@@ -1069,5 +1338,5 @@
 
   // Boot
   startMatch();
-  kit.postBridge(GAME_ID, 'ready', { mode: isTwoPlayer ? 'duel-local' : 'solo' });
+  kit.postBridge(GAME_ID, 'ready', { mode: isOnlineDuel ? 'duel-online' : 'solo' });
 })(window);

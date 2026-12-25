@@ -3,18 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>霓虹冰球大作战 · 双人面对面</title>
-  <link rel="preload" href="../_shared/arcade-kit.js" as="script" />
-  <link rel="preload" href="js/game.js?v=3" as="script" />
-  <link rel="stylesheet" href="css/style.css?v=2" />
+  <title>霓虹冰球大作战 · 双机实时联机</title>
+  <link rel="preload" href="../_shared/arcade-kit.js?v=2" as="script" />
+  <link rel="preload" href="js/game.js?v=4" as="script" />
+  <link rel="stylesheet" href="css/style.css?v=3" />
 </head>
 <body>
   <div id="app" class="app-shell">
     <!-- 顶部轻量霓虹操作栏 -->
     <header class="top-bar">
       <div class="bar-group">
-        <button id="btn-mode-2p" type="button" class="mode-pill active">⚔️ 双人</button>
-        <button id="btn-mode-ai" type="button" class="mode-pill">🤖 单人AI</button>
+        <button id="btn-mode-ai" type="button" class="mode-pill active">🤖 单人AI</button>
+        <button id="btn-mode-2p" type="button" class="mode-pill">📱 双机对战</button>
+        <span id="online-status-pill" class="mode-pill active hidden">📡 等待对手</span>
       </div>
 
       <div class="bar-group" id="ai-level-group">
@@ -34,23 +35,23 @@
     <main class="rink-wrap">
       <canvas id="rink-canvas" aria-label="霓虹冰球战场"></canvas>
 
-      <!-- 顶部/底部玩家名牌与比分浮层（不阻挡触控） -->
+      <!-- 顶部对手 / 底部本机玩家名牌与比分浮层（不阻挡触控） -->
       <div class="hud-p2">
-        <span id="label-p2" class="name-chip chip-p2">蓝方</span>
+        <span id="label-p2" class="name-chip chip-p2">对手</span>
         <span id="buff-p2" class="buff-chip hidden"></span>
       </div>
 
       <div class="hud-p1">
-        <span id="label-p1" class="name-chip chip-p1">红方</span>
+        <span id="label-p1" class="name-chip chip-p1">我方</span>
         <span id="buff-p1" class="buff-chip hidden"></span>
       </div>
 
-      <!-- 中央开球 / 进球 / 道具提示 -->
-      <div id="center-banner" class="center-banner hidden">3</div>
+      <!-- 中央开球 / 进球 / 道具 / 联机状态提示 -->
+      <div id="center-banner" class="center-banner hidden">GO!</div>
 
       <!-- 底部轻量键位提示（桌面端显示） -->
       <div id="hint-strip" class="hint-strip">
-        双人：手机直接上下半场多点搓屏 · 电脑 P1(WASD/鼠标) vs P2(方向键) · 先得 7 分获胜
+        拖动下方己方球拍击球（电脑支持 WASD/鼠标） · 先得 7 分获胜
       </div>
     </main>
 
@@ -58,18 +59,18 @@
     <div id="result-modal" class="modal-backdrop hidden">
       <div class="modal-card">
         <div id="modal-badge" class="modal-badge">NEON MATCH</div>
-        <h2 id="modal-title" class="modal-title">红方加冕球王！</h2>
+        <h2 id="modal-title" class="modal-title">比赛结束</h2>
         <p id="modal-desc" class="modal-desc">激烈对决结束！</p>
         <div id="modal-stats" class="modal-stats"></div>
         <div class="modal-actions">
           <button id="btn-rematch" type="button" class="cta-btn cta-pink">⚔️ 再来一局</button>
-          <button id="btn-switch-mode" type="button" class="ghost-btn">切换单人/双人</button>
+          <button id="btn-switch-mode" type="button" class="ghost-btn">📱 邀请好友双机对战</button>
         </div>
       </div>
     </div>
   </div>
 
-  <script src="../_shared/arcade-kit.js"></script>
-  <script src="js/game.js?v=3"></script>
+  <script src="../_shared/arcade-kit.js?v=2"></script>
+  <script src="js/game.js?v=4"></script>
 </body>
 </html>
