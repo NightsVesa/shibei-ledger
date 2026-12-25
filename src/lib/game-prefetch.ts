@@ -14,7 +14,7 @@ export const GAME_ASSET_MANIFEST: Readonly<Record<string, readonly string[]>> = 
     '/games-static/_shared/arcade-kit.js?v=3',
     '/games-static/sheep-stack/index.html',
     '/games-static/sheep-stack/css/style.css?v=3',
-    '/games-static/sheep-stack/js/game.js?v=5',
+    '/games-static/sheep-stack/js/game.js?v=6',
   ],
   'neon-air-hockey': [
     '/games-static/_shared/arcade-kit.js?v=3',

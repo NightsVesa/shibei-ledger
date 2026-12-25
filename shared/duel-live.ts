@@ -74,6 +74,7 @@ export const duelLiveBoardSchema = z.object({
   danger: z.boolean().optional(),
   removedIds: z.array(z.number().int().min(1).max(500)).max(120).optional(),
   fogIds: z.array(z.number().int().min(1).max(500)).max(24).optional(),
+  faces: z.array(z.enum(['cabbage', 'carrot', 'yarn', 'bell', 'corn', 'milk'])).length(36).optional(),
   dock: z.array(z.string().min(1).max(24)).max(10).optional(),
 })
 

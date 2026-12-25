@@ -366,19 +366,25 @@
         seq,
         removedIds,
         fogIds,
+        // 洗牌使用本机随机数，此后的全量快照按牌 ID 保留牌面，允许中间帧丢失。
+        ...(this.boosters.shuffle === 0 ? { faces: this.tiles.map((tile) => tile.sym.id) } : {}),
         dock: this.dock.map((t) => t.sym.id),
       };
     }
 
     applyRemoteSnapshot(board) {
-      if (!board) return;
+      if (board?.kind !== 'sheep-stack' || board.seq <= (this.remoteSeq || 0)) return;
+      this.remoteSeq = board.seq;
+      this.boosters.shuffle = board.faces ? 0 : 1;
       const removed = new Set(Array.isArray(board.removedIds) ? board.removedIds : []);
       const fogged = new Set(Array.isArray(board.fogIds) ? board.fogIds : []);
-      const future = Date.now() + 60000;
+      const future = Date.now() + 2400;
+      if (fogged.size) setTimeout(() => this.render(), 2450);
       for (let i = 0; i < this.tiles.length; i += 1) {
         const t = this.tiles[i];
         t.status = removed.has(t.id) ? 'cleared' : 'board';
-        t.fogUntil = fogged.has(t.id) ? future : 0;
+        if (board.faces) t.sym = SYMBOLS.find((sym) => sym.id === board.faces[t.id - 1]) || t.sym;
+        t.fogUntil = fogged.has(t.id) ? (t.fogUntil || future) : 0;
       }
       const dockIds = Array.isArray(board.dock) ? board.dock : [];
       this.dock = dockIds.slice(0, this.dockLimit).map((symId, idx) => ({
@@ -401,7 +407,10 @@
       showToast(this.toastEl, '☁️ 对手放来云雾干扰！');
       this.render();
       setTimeout(() => {
-        if (!roundOver) this.render();
+        if (!roundOver && p1State === this) {
+          this.render();
+          this.onUpdate();
+        }
       }, 2450);
     }
 
@@ -750,7 +759,7 @@
   function syncDuelHud() {
     if (!p1State || !p2State) return;
     dom.p1Remain.textContent = String(p1State.remainingCount());
-    const rivalCleared = Math.max(p2State.clearedCount, rivalLive.score);
+    const rivalCleared = p2State.clearedCount;
     const rivalRemain = Math.max(0, p2State.totalCount - rivalCleared);
     dom.p2Remain.textContent = String(rivalRemain);
     dom.divP1Cleared.textContent = String(p1State.clearedCount);

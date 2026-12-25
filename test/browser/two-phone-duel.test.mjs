@@ -407,18 +407,30 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
       }
       return null
     })
-    if (pickedSymbol) {
-      for (let i = 0; i < 3; i += 1) {
-        await sheepFrameA.locator(`#p1-board .card-tile[aria-label="${pickedSymbol}"]:not(.blocked):not(.hidden)`).first().click()
-        await phoneA.page.waitForTimeout(90)
-      }
-      await expect(sheepFrameA.locator('#div-p1-cleared')).toHaveText('3', { timeout: 6000 })
-      await expect(sheepFrameB.locator('#div-p2-cleared')).toHaveText('3', { timeout: 8000 })
-      await expect(sheepFrameB.locator('#p2-remain')).toHaveText('33', { timeout: 8000 })
-      console.info('[two-phone-test] 羊羊叠叠乐双机分屏实时观战对手卡槽 + 三消进度同步成功！')
+    assert.ok(pickedSymbol, '固定种子应提供可三消的牌面')
+    for (let i = 0; i < 3; i += 1) {
+      await sheepFrameA.locator(`#p1-board .card-tile[aria-label="${pickedSymbol}"]:not(.blocked):not(.hidden)`).first().click()
+      await phoneA.page.waitForTimeout(90)
     }
+    await expect(sheepFrameA.locator('#div-p1-cleared')).toHaveText('3', { timeout: 6000 })
+    await expect(sheepFrameB.locator('#div-p2-cleared')).toHaveText('3', { timeout: 8000 })
+    await expect(sheepFrameB.locator('#p2-remain')).toHaveText('33', { timeout: 8000 })
+    console.info('[two-phone-test] 羊羊叠叠乐双机分屏实时观战对手卡槽 + 三消进度同步成功！')
 
-    await phoneA.page.waitForTimeout(350)
+    // 从真实游戏窗口发出连消事件，检查干扰效果在对方牌桌和我方镜像同时消退。
+    await sheepFrameA.locator('#p1-board').evaluate(() => {
+      window.parent.postMessage({
+        source: 'shibei-minigame', gameId: 'sheep-stack', type: 'duel-attack', payload: { kind: 'fog', power: 2 },
+      }, window.location.origin)
+    })
+    await expect(sheepFrameA.locator('#p2-board .fogged')).toHaveCount(2)
+    await expect(sheepFrameA.locator('#p2-board .fogged')).toHaveCount(0, { timeout: 6000 })
+    const boardFaces = (frame, selector) => frame.locator(selector + ' .card-tile:not(.hidden)')
+      .evaluateAll((tiles) => tiles.map((tile) => tile.getAttribute('aria-label')))
+    await sheepFrameA.locator('#btn-p1-shuffle').click()
+    const shuffled = await boardFaces(sheepFrameA, '#p1-board')
+    assert.equal(shuffled.length, 33)
+    await expect.poll(() => boardFaces(sheepFrameB, '#p2-board')).toEqual(shuffled)
     await maybeShot(phoneA.page, '05-sheep-split-phone-a')
     await maybeShot(phoneB.page, '06-sheep-split-phone-b')
 

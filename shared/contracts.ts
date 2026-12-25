@@ -654,6 +654,7 @@ export interface GameDuelLiveBoardSnapshot {
   danger?: boolean
   removedIds?: number[]
   fogIds?: number[]
+  faces?: string[]
   dock?: string[]
 }
 
