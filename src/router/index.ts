@@ -89,7 +89,7 @@ router.beforeEach(async (to) => {
 
   const session = useSessionStore()
 
-  if (session.status === 'unknown') {
+  if (session.status === 'unknown' || session.status === 'checking') {
     await session.refresh()
   }
 

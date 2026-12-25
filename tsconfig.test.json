@@ -27,5 +27,5 @@
       "@shared/*": ["./shared/*"]
     }
   },
-  "include": ["test/**/*.ts"]
+  "include": ["src/env.d.ts", "test/**/*.ts"]
 }

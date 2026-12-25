@@ -35,10 +35,13 @@ export const useSessionStore = defineStore('session', () => {
     inFlight = (async () => {
       try {
         const data = await api.get<SessionResponse>('/api/auth/session')
-        status.value = data.authenticated ? 'authenticated' : 'anonymous'
         if (data.authenticated) {
           if (!await hasOfflineSession()) await localDb.meta.put({ key: 'session', value: crypto.randomUUID() })
-        } else await localDb.meta.delete('session')
+          status.value = 'authenticated'
+        } else {
+          await localDb.meta.delete('session')
+          status.value = 'anonymous'
+        }
       } catch (error) {
         // 只有连接失败可使用本机已登录状态，401/403 不得离线放行。
         status.value = error instanceof ApiError && error.isNetworkError && await hasOfflineSession()
