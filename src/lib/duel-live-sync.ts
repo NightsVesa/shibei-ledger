@@ -130,6 +130,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
   let stopped = false
   let completedNotified = false
   let inFlight = false
+  let pendingFlush = false
   let dirty = true
   let pollTimer: ReturnType<typeof setTimeout> | null = null
   let fallbackTimer: ReturnType<typeof setTimeout> | null = null
@@ -318,6 +319,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
     const conn = createPeerConnection(mySessionId)
     if (!conn) {
       setTransport('relay')
+      void pump(true)
       return
     }
     const channel = conn.createDataChannel('hockey', {
@@ -336,6 +338,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
       void pump(true)
     } catch {
       setTransport('relay')
+      void pump(true)
     }
   }
 
@@ -462,7 +465,11 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
   }
 
   async function pump(forceWrite: boolean): Promise<void> {
-    if (stopped || inFlight) return
+    if (stopped) return
+    if (inFlight) {
+      if (forceWrite) pendingFlush = true
+      return
+    }
     inFlight = true
     const shouldWrite = forceWrite || dirty
     if (shouldWrite) dirty = false
@@ -477,7 +484,12 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
     } finally {
       inFlight = false
       if (!stopped) {
-        scheduleNextPoll()
+        if (pendingFlush) {
+          pendingFlush = false
+          void pump(true)
+        } else {
+          scheduleNextPoll()
+        }
       }
     }
   }
@@ -487,9 +499,6 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
     emitConnection()
 
     if (isHockey) {
-      if (options.role === 'challenger') {
-        void startHostOffer()
-      }
       fallbackTimer = setTimeout(() => {
         fallbackTimer = null
         if (!stopped && transport === 'connecting') {
@@ -497,6 +506,11 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
           scheduleNextPoll(80)
         }
       }, RTC_RELAY_FALLBACK_MS)
+
+      if (options.role === 'challenger') {
+        void startHostOffer()
+        return
+      }
     }
 
     void pump(true)
