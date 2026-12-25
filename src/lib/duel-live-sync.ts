@@ -50,7 +50,7 @@ export interface DuelLiveSession {
     immediate?: boolean,
   ) => void
   sendAttack: (kind: 'garbage' | 'fog', power?: number) => void
-  sendRtcPacket: (packet: Record<string, unknown>) => void
+  sendRtcPacket: (packet: Record<string, unknown>) => GameDuelLiveHockeyFrame | undefined
 }
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
@@ -64,63 +64,6 @@ const RTC_RELAY_FALLBACK_MS = 3500
 
 function makeSessionId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-function asFiniteNumber(value: unknown, fallback = 0): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
-}
-
-function packetToHockeyFrame(
-  packet: Record<string, unknown>,
-  seq: number,
-): GameDuelLiveHockeyFrame {
-  const puckRaw = packet.puck as Record<string, unknown> | undefined
-  const puRaw = packet.powerup as Record<string, unknown> | null | undefined
-  const lastHit =
-    puckRaw?.lastHit === 'p1' || puckRaw?.lastHit === 'p2' || puckRaw?.lastHit === 'none'
-      ? puckRaw.lastHit
-      : 'none'
-
-  return {
-    seq,
-    mx: asFiniteNumber(packet.mx, 0.5),
-    my: asFiniteNumber(packet.my, 0.5),
-    ...(puckRaw
-      ? {
-          puck: {
-            x: asFiniteNumber(puckRaw.x, 0.5),
-            y: asFiniteNumber(puckRaw.y, 0.5),
-            vx: asFiniteNumber(puckRaw.vx, 0),
-            vy: asFiniteNumber(puckRaw.vy, 0),
-            lastHit,
-            turbo: Math.max(0, asFiniteNumber(puckRaw.turbo, 0)),
-          },
-        }
-      : {}),
-    ...(typeof packet.p1Score === 'number' ? { p1Score: Math.max(0, Math.round(packet.p1Score)) } : {}),
-    ...(typeof packet.p2Score === 'number' ? { p2Score: Math.max(0, Math.round(packet.p2Score)) } : {}),
-    ...(typeof packet.p1Big === 'number' ? { p1Big: Math.max(0, packet.p1Big) } : {}),
-    ...(typeof packet.p2Big === 'number' ? { p2Big: Math.max(0, packet.p2Big) } : {}),
-    ...(typeof packet.p1Wide === 'number' ? { p1Wide: Math.max(0, packet.p1Wide) } : {}),
-    ...(typeof packet.p2Wide === 'number' ? { p2Wide: Math.max(0, packet.p2Wide) } : {}),
-    ...(puRaw === null
-      ? { powerup: null }
-      : puRaw && typeof puRaw.id === 'string'
-        ? {
-            powerup: {
-              id: puRaw.id,
-              x: asFiniteNumber(puRaw.x, 0.5),
-              y: asFiniteNumber(puRaw.y, 0.5),
-            },
-          }
-        : {}),
-    ...(typeof packet.paused === 'boolean' ? { paused: packet.paused } : {}),
-    ...(typeof packet.matchOver === 'boolean' ? { matchOver: packet.matchOver } : {}),
-    ...(packet.winner === 'p1' || packet.winner === 'p2' || packet.winner === null
-      ? { winner: packet.winner }
-      : {}),
-    at: Date.now(),
-  }
 }
 
 export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLiveSession {
@@ -517,7 +460,10 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
 
   function sendAttack(kind: 'garbage' | 'fog', power = 1) {
     if (stopped || isHockey || kind !== expectedAttack) return
-    const entry = { seq: ++attackSeq, kind, power: Math.max(1, Math.min(5, Math.round(power))), at: Date.now() }
+    const result = duelLiveAttackSchema.safeParse({ seq: attackSeq + 1, kind, power, at: Date.now() })
+    if (!result.success) return
+    const entry = result.data
+    attackSeq = entry.seq
     outgoing.push(entry)
     send({ _kind: 'attack', ...entry })
     dirty = true
@@ -526,9 +472,13 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
 
   function sendRtcPacket(packet: Record<string, unknown>) {
     if (stopped || !isHockey) return
-    localHockey = packetToHockeyFrame(packet, ++stateSeq)
+    const result = duelLiveHockeySchema.safeParse({ ...packet, seq: stateSeq + 1, at: Date.now() })
+    if (!result.success) return
+    localHockey = result.data
+    stateSeq = localHockey.seq
     send(localHockey)
     if (transport !== 'p2p') dirty = true
+    return localHockey
   }
 
   return { playerSession, start, stop, updateLocalState, sendAttack, sendRtcPacket }

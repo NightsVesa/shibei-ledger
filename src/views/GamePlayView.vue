@@ -5,7 +5,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import type { GameDuelDto } from '@shared/contracts'
-import { gameDuelLiveSideSchema } from '@shared/duel-live'
+import { duelScore, gameDuelLiveSideSchema } from '@shared/duel-live'
 import { ApiError } from '@/lib/api'
 import type { MultiplayerGameSlug } from '@shared/domain'
 import GameArtwork from '@/components/GameArtwork.vue'
@@ -16,7 +16,7 @@ import {
   getMinigameBySlug,
   isMinigameBridgeEvent,
   isMinigameMode,
-  type MinigameBridgeEvent,
+  type MinigameBridgeEventType,
   type MinigameMode,
 } from '@/config/games'
 import {
@@ -172,7 +172,7 @@ const waitPreparedReady = ref(false)
 const preparedFailed = ref(false)
 const isNativeFullscreen = ref(false)
 const isImmersive = ref(false)
-const lastBridgeEvent = ref<MinigameBridgeEvent | null>(null)
+const lastBridgeType = ref<MinigameBridgeEventType | ''>('')
 
 const isFullscreen = computed(() => isNativeFullscreen.value || isImmersive.value)
 
@@ -622,7 +622,7 @@ function handleWindowMessage(event: MessageEvent): void {
   }
 
   if (props.preparing) return
-  lastBridgeEvent.value = event.data
+  lastBridgeType.value = event.data.type
 
   if (event.data.type === 'ready') {
     if (liveSession && frameReady.value) {
@@ -670,18 +670,17 @@ function handleWindowMessage(event: MessageEvent): void {
 
   if (event.data.type === 'duel-attack' && event.data.payload && liveSession) {
     const p = event.data.payload
-    const kind = p.kind === 'fog' ? 'fog' : 'garbage'
-    const power = typeof p.power === 'number' ? p.power : 1
-    liveSession.sendAttack(kind, power)
+    if ((p.kind === 'fog' || p.kind === 'garbage') && (p.power === undefined || typeof p.power === 'number')) {
+      liveSession.sendAttack(p.kind, p.power)
+    }
     return
   }
 
   if (event.data.type === 'duel-rtc-send' && event.data.payload && liveSession) {
-    const packet = event.data.payload
-    if (duelRole.value === 'challenger' && typeof packet.p2Score === 'number') {
-      liveRemoteScore.value = packet.p2Score
+    const frame = liveSession.sendRtcPacket(event.data.payload)
+    if (duelRole.value === 'challenger' && frame?.p2Score !== undefined) {
+      liveRemoteScore.value = frame.p2Score
     }
-    liveSession.sendRtcPacket(packet)
     return
   }
 
@@ -706,7 +705,8 @@ function handleWindowMessage(event: MessageEvent): void {
           p.duelId !== activeDuelId || pendingScore.value || submitted) return
       if (mode === 'duel-online' && !matchStarted.value) return
       const hockey = game.value.slug === 'neon-air-hockey'
-      if (hockey && duelRole.value !== 'challenger') return
+      if (!duelScore.safeParse(p.p1Score ?? p.score).success) return
+      if (hockey && (duelRole.value !== 'challenger' || !duelScore.safeParse(p.p2Score).success)) return
       pendingScore.value = {
         id: activeDuelId,
         data: {
@@ -958,7 +958,7 @@ onBeforeUnmount(() => {
           ? 'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]'
           : 'sm:p-3'
       "
-      :data-bridge-ready="lastBridgeEvent?.type ?? ''"
+      :data-bridge-ready="lastBridgeType"
     >
       <div
         ref="stageContainerEl"

@@ -98,6 +98,7 @@ describe('双机实时联机同步会话 (duel-live-sync)', () => {
         { seq: 2, kind: 'garbage', power: 2, at: 2000 },
       ],
     }
+    session.sendAttack('garbage', NaN)
     session.sendAttack('garbage', 1)
     session.updateLocalState(
       {
@@ -241,6 +242,8 @@ describe('双机实时联机同步会话 (duel-live-sync)', () => {
     expect(writes.map(s => s.rtc?.sdp)).toEqual(['offer', 'offer'])
     channel.onopen()
     session.sendRtcPacket({ mx: 0.77, my: 0.8 })
+    expect(session.sendRtcPacket({ mx: NaN, my: 0.4 })).toBeUndefined()
+    expect(session.sendRtcPacket({ mx: 0.2, my: 0.4, p2Score: Infinity })).toBeUndefined()
     peer.connectionState = 'disconnected'
     peer.onconnectionstatechange()
     await vi.advanceTimersByTimeAsync(20)
