@@ -845,7 +845,7 @@ onBeforeUnmount(() => {
         </RouterLink>
 
         <h1
-          class="min-w-0 truncate text-sm font-semibold text-ink max-[370px]:text-xs sm:text-base"
+          class="min-w-0 truncate font-mono text-[0.9375rem] leading-none font-medium tracking-[0.06em] text-ink max-[370px]:text-xs"
         >
           {{ game ? game.title : '未找到小游戏' }}
         </h1>

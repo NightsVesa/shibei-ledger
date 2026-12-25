@@ -281,6 +281,7 @@ onMounted(() => {
     class="min-h-dvh px-[max(0.75rem,env(safe-area-inset-left),env(safe-area-inset-right))] pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))]"
   >
     <div class="mx-auto w-full max-w-[32rem] md:max-w-[54rem]">
+      <h1 class="sr-only">小游戏大厅</h1>
       <header class="mb-3 flex items-center justify-between px-1">
         <RouterLink :to="backTarget" class="counter-ink inline-flex min-h-8 items-center gap-1 text-sm">
           <ArrowLeft :size="16" aria-hidden="true" />
@@ -293,7 +294,7 @@ onMounted(() => {
         <div class="flex items-center gap-3">
           <span class="arcade-stamp" aria-hidden="true"><Gamepad2 :size="31" /></span>
           <div class="flex-1">
-            <h1 class="text-[1.5rem] leading-tight font-bold tracking-wide text-ink">拾贝游乐厅</h1>
+            <p class="text-[1.5rem] leading-tight font-bold tracking-wide text-ink">拾贝游乐厅</p>
             <p class="mt-1 text-xs text-ink-soft">{{ availableCount }} 款游戏 · {{ multiplayerCount }} 款支持双机对战</p>
           </div>
           <span class="ticket-code" aria-hidden="true"></span>
