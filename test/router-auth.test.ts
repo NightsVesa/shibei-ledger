@@ -55,6 +55,7 @@ describe('路由守卫与并发会话检查竞态', () => {
   afterEach(() => {
     disposePinia(pinia)
     offlineReady.value = false
+    localStorage.removeItem('shibei.offline-revoked')
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
@@ -211,6 +212,27 @@ describe('路由守卫与并发会话检查竞态', () => {
     await check
     expect(session.status).toBe('anonymous')
     expect(await localDb.meta.get('session')).toBeUndefined()
+  })
+
+  test('服务器拒绝后即使删除离线标记失败，断网重开也不能复用旧授权', async () => {
+    await localDb.meta.put({ key: 'session', value: 'old' })
+    vi.spyOn(localDb.meta, 'delete').mockRejectedValueOnce(new Error('Storage unavailable'))
+    vi.mocked(api.get).mockRejectedValueOnce(new ApiError(403, '拒绝访问'))
+      .mockRejectedValueOnce(new ApiError(0, '断网'))
+    await useSessionStore().refresh()
+    expect(useSessionStore().status).toBe('unavailable')
+    expect(await localDb.meta.get('session')).toBeDefined()
+    disposePinia(pinia)
+    pinia = createPinia()
+    setActivePinia(pinia)
+    const reopened = useSessionStore()
+    await reopened.refresh()
+    expect(reopened.authenticated).toBe(false)
+    vi.mocked(api.post).mockResolvedValue({ authenticated: true })
+    expect(await reopened.login('test')).toBe(true)
+    vi.mocked(api.get).mockRejectedValueOnce(new ApiError(0, '断网'))
+    await reopened.refresh()
+    expect(reopened.authenticated).toBe(true)
   })
 
   test('检查和登录成功后本机写入失败均应提示存储故障', async () => {

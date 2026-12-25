@@ -10,6 +10,18 @@ import { offlineReady } from '@/lib/offline'
 
 export type SessionStatus = 'unknown' | 'checking' | 'authenticated' | 'anonymous' | 'unavailable' | 'signing-out'
 
+// 只用于拒绝访问。页面在 IDB 删除提交前关闭，或删除失败时，旧记录不能恢复授权。
+const OFFLINE_REVOKED = 'shibei.offline-revoked'
+
+function setOfflineRevoked(revoked: boolean): void {
+  try {
+    if (revoked) localStorage.setItem(OFFLINE_REVOKED, '1')
+    else localStorage.removeItem(OFFLINE_REVOKED)
+  } catch {
+    // 浏览器禁用 localStorage 时仍须执行 IDB 撤销。
+  }
+}
+
 function readAuthenticated(data: unknown): boolean {
   if (!data || typeof data !== 'object' || !('authenticated' in data) || typeof data.authenticated !== 'boolean') {
     throw new Error('Invalid authentication response')
@@ -34,6 +46,7 @@ export const useSessionStore = defineStore('session', () => {
   async function revoke(): Promise<void> {
     const mine = ++generation
     invalidateSessionRequests()
+    setOfflineRevoked(true)
     status.value = 'anonymous'
     offlineReady.value = false
     useLedgerStore().reset()
@@ -57,7 +70,7 @@ export const useSessionStore = defineStore('session', () => {
       if (mine !== generation) return
       if (error instanceof ApiError && (error.status === 401 || error.status === 403)) return revoke()
       if (error instanceof ApiError && error.isNetworkError) {
-        const saved = await hasOfflineSession()
+        const saved = !window.localStorage?.getItem(OFFLINE_REVOKED) && await hasOfflineSession()
         if (mine === generation) status.value = saved ? 'authenticated' : 'anonymous'
         return
       }
@@ -76,7 +89,9 @@ export const useSessionStore = defineStore('session', () => {
       }
       return true
     })
-    if (mine === generation) status.value = allowed ? 'authenticated' : 'anonymous'
+    if (mine !== generation) return
+    if (allowed) setOfflineRevoked(false)
+    status.value = allowed ? 'authenticated' : 'anonymous'
   }
 
   function refresh(): Promise<void> {
@@ -121,6 +136,7 @@ export const useSessionStore = defineStore('session', () => {
       return false
     }
     if (mine !== generation) return false
+    setOfflineRevoked(false)
     expired.value = false
     status.value = 'authenticated'
     return true
