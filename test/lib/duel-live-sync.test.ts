@@ -101,10 +101,24 @@ describe('双机实时联机同步会话 (duel-live-sync)', () => {
       ],
     }
     session.sendAttack('garbage', 1)
+    session.updateLocalState(
+      {
+        score: 210,
+        board: {
+          kind: 'fruit-merge',
+          seq: 1,
+          balls: [{ x: 0.5, y: 0.88, t: 2 }],
+          aimX: 0.45,
+          curTier: 1,
+        },
+      },
+      true,
+    )
     await vi.advanceTimersByTimeAsync(10)
 
     expect(syncedPayloads.at(-1)?.attacks).toHaveLength(1)
     expect(syncedPayloads.at(-1)?.attacks?.[0]?.seq).toBe(1)
+    expect(syncedPayloads.at(-1)?.board?.balls?.[0]?.t).toBe(2)
     expect(receivedAttacks).toEqual([
       { seq: 1, kind: 'garbage' },
       { seq: 2, kind: 'garbage' },

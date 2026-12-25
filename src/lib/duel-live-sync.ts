@@ -7,6 +7,7 @@
 import type {
   GameDuelDto,
   GameDuelLiveAttack,
+  GameDuelLiveBoardSnapshot,
   GameDuelLiveHockeyFrame,
   GameDuelLiveRtcSignal,
   GameDuelRtcCandidate,
@@ -46,6 +47,7 @@ export interface DuelLiveSession {
       remaining?: number
       status?: GameDuelSideStatus
       finishedScore?: number
+      board?: GameDuelLiveBoardSnapshot
     },
     immediate?: boolean,
   ) => void
@@ -125,6 +127,10 @@ function packetToHockeyFrame(
 
 export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLiveSession {
   const isHockey = options.gameSlug === 'neon-air-hockey'
+  const enableRtc =
+    options.gameSlug === 'neon-air-hockey' ||
+    options.gameSlug === 'fruit-merge' ||
+    options.gameSlug === 'sheep-stack'
   const mySessionId = makeSessionId()
 
   let stopped = false
@@ -146,6 +152,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
   const outgoingAttacks: GameDuelLiveAttack[] = []
   let localRtc: GameDuelLiveRtcSignal | undefined
   let localHockey: GameDuelLiveHockeyFrame | undefined
+  let localBoard: GameDuelLiveBoardSnapshot | undefined
   let localState: GameDuelSideLiveState = {
     score: 0,
     progress: 0,
@@ -184,6 +191,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
       ...(outgoingAttacks.length > 0 ? { attacks: outgoingAttacks.slice(-MAX_ATTACK_HISTORY) } : {}),
       ...(localRtc ? { rtc: { ...localRtc, candidates: localRtc.candidates?.slice(0, MAX_ICE_CANDIDATES) } } : {}),
       ...(localHockey ? { hockey: localHockey } : {}),
+      ...(localBoard ? { board: localBoard } : {}),
       updatedAt: Date.now(),
     }
   }
@@ -251,6 +259,18 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
       try {
         const packet = JSON.parse(event.data) as Record<string, unknown>
         markPeerOnline()
+        if (packet._kind === 'attack' && typeof packet.seq === 'number') {
+          if (packet.seq > seenRemoteAttackSeq) {
+            seenRemoteAttackSeq = packet.seq
+            options.onRemoteAttack({
+              seq: packet.seq,
+              kind: packet.kind === 'fog' ? 'fog' : 'garbage',
+              power: typeof packet.power === 'number' ? packet.power : 1,
+              at: typeof packet.at === 'number' ? packet.at : Date.now(),
+            })
+          }
+          return
+        }
         options.onRtcMessage(packet)
       } catch {
         // 忽略异常数据包
@@ -343,7 +363,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
   }
 
   async function handleRemoteRtcSignal(remoteRtc: GameDuelLiveRtcSignal): Promise<void> {
-    if (!isHockey || stopped) return
+    if (!enableRtc || stopped) return
 
     if (options.role === 'opponent') {
       // Guest 等待房主的 Offer；若房主刷新重开（sessionId 变化），自动重建连接
@@ -425,7 +445,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
         }
       }
 
-      if (isHockey && remote.rtc) {
+      if (enableRtc && remote.rtc) {
         void handleRemoteRtcSignal(remote.rtc)
       }
 
@@ -449,7 +469,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
       if (transport === 'relay') return 220
       return 420
     }
-    return 800
+    return transport === 'p2p' ? 2400 : 520
   }
 
   function scheduleNextPoll(delayOverride?: number): void {
@@ -498,14 +518,16 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
     stopped = false
     emitConnection()
 
-    if (isHockey) {
-      fallbackTimer = setTimeout(() => {
-        fallbackTimer = null
-        if (!stopped && transport === 'connecting') {
-          setTransport('relay')
-          scheduleNextPoll(80)
-        }
-      }, RTC_RELAY_FALLBACK_MS)
+    if (enableRtc) {
+      if (isHockey) {
+        fallbackTimer = setTimeout(() => {
+          fallbackTimer = null
+          if (!stopped && transport === 'connecting') {
+            setTransport('relay')
+            scheduleNextPoll(80)
+          }
+        }, RTC_RELAY_FALLBACK_MS)
+      }
 
       if (options.role === 'challenger') {
         void startHostOffer()
@@ -536,6 +558,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
       remaining?: number
       status?: GameDuelSideStatus
       finishedScore?: number
+      board?: GameDuelLiveBoardSnapshot
     },
     immediate = false,
   ): void {
@@ -552,7 +575,27 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
         : {}),
       updatedAt: Date.now(),
     }
+    if (partial.board) {
+      localBoard = partial.board
+    }
     dirty = true
+    if (dc && dc.readyState === 'open' && !isHockey) {
+      try {
+        dc.send(
+          JSON.stringify({
+            _kind: 'live-state',
+            score: localState.score,
+            progress: localState.progress,
+            remaining: localState.remaining,
+            status: localState.status,
+            finishedScore: localState.finishedScore,
+            ...(localBoard ? { board: localBoard } : {}),
+          }),
+        )
+      } catch {
+        // 忽略 DataChannel 发送异常，HTTP 轮询兜底
+      }
+    }
     if (immediate && !stopped) {
       void pump(true)
     }
@@ -560,14 +603,22 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
 
   function sendAttack(kind: 'garbage' | 'fog', power = 1): void {
     attackSeq += 1
-    outgoingAttacks.push({
+    const entry: GameDuelLiveAttack = {
       seq: attackSeq,
       kind,
       power: Math.max(1, Math.min(5, Math.round(power))),
       at: Date.now(),
-    })
+    }
+    outgoingAttacks.push(entry)
     if (outgoingAttacks.length > MAX_ATTACK_HISTORY) {
       outgoingAttacks.splice(0, outgoingAttacks.length - MAX_ATTACK_HISTORY)
+    }
+    if (dc && dc.readyState === 'open') {
+      try {
+        dc.send(JSON.stringify({ _kind: 'attack', ...entry }))
+      } catch {
+        // 忽略 DataChannel 发送异常，HTTP 同步保证送达
+      }
     }
     dirty = true
     if (!stopped) {

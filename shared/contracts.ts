@@ -638,6 +638,25 @@ export interface GameDuelLiveHockeyFrame {
   at: number
 }
 
+export interface GameDuelLiveFruitBall {
+  x: number
+  y: number
+  t: number
+  g?: boolean
+}
+
+export interface GameDuelLiveBoardSnapshot {
+  kind: 'fruit-merge' | 'sheep-stack'
+  seq: number
+  balls?: GameDuelLiveFruitBall[]
+  aimX?: number
+  curTier?: number
+  danger?: boolean
+  removedIds?: number[]
+  fogIds?: number[]
+  dock?: string[]
+}
+
 export type GameDuelSideStatus = 'ready' | 'playing' | 'danger' | 'finished' | 'overflow'
 
 export interface GameDuelSideLiveState {
@@ -649,6 +668,7 @@ export interface GameDuelSideLiveState {
   attacks?: GameDuelLiveAttack[]
   rtc?: GameDuelLiveRtcSignal
   hockey?: GameDuelLiveHockeyFrame
+  board?: GameDuelLiveBoardSnapshot
   updatedAt: number
 }
 

@@ -596,6 +596,25 @@ const duelLiveHockeySchema = z.object({
   at: z.number().int().min(0),
 })
 
+const duelLiveFruitBallSchema = z.object({
+  x: finiteCoord,
+  y: finiteCoord,
+  t: z.number().int().min(0).max(12),
+  g: z.boolean().optional(),
+})
+
+const duelLiveBoardSchema = z.object({
+  kind: z.enum(['fruit-merge', 'sheep-stack']),
+  seq: z.number().int().min(0).max(10_000_000),
+  balls: z.array(duelLiveFruitBallSchema).max(80).optional(),
+  aimX: finiteCoord.optional(),
+  curTier: z.number().int().min(0).max(12).optional(),
+  danger: z.boolean().optional(),
+  removedIds: z.array(z.number().int().min(1).max(500)).max(120).optional(),
+  fogIds: z.array(z.number().int().min(1).max(500)).max(24).optional(),
+  dock: z.array(z.string().min(1).max(24)).max(10).optional(),
+})
+
 export const gameDuelLiveSideSchema = z.object({
   score: duelScore.default(0),
   progress: z.number().finite().min(0).max(100).default(0),
@@ -605,6 +624,7 @@ export const gameDuelLiveSideSchema = z.object({
   attacks: z.array(duelLiveAttackSchema).max(16).optional(),
   rtc: duelLiveRtcSchema.optional(),
   hockey: duelLiveHockeySchema.optional(),
+  board: duelLiveBoardSchema.optional(),
   updatedAt: z.number().int().min(0).optional(),
 })
 

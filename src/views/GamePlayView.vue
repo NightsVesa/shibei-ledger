@@ -4,7 +4,12 @@ import { ArrowLeft, ExternalLink, LoaderCircle, Maximize2, Minimize2, RotateCw, 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
-import type { GameDuelDto, GameDuelSideLiveState, GameDuelSideStatus } from '@shared/contracts'
+import type {
+  GameDuelDto,
+  GameDuelLiveBoardSnapshot,
+  GameDuelSideLiveState,
+  GameDuelSideStatus,
+} from '@shared/contracts'
 import type { MultiplayerGameSlug } from '@shared/domain'
 import GameArtwork from '@/components/GameArtwork.vue'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
@@ -279,6 +284,7 @@ function startLiveSessionIfNeeded(): void {
         remaining: remote.remaining,
         status: remote.status,
         finishedScore: remote.finishedScore,
+        ...(remote.board ? { board: remote.board } : {}),
         updatedAt: remote.updatedAt,
       })
     },
@@ -290,6 +296,10 @@ function startLiveSessionIfNeeded(): void {
       })
     },
     onRtcMessage: (packet) => {
+      if (packet._kind === 'live-state') {
+        postToGame('duel-remote-state', packet)
+        return
+      }
       postToGame('duel-rtc-msg', packet)
     },
     onConnectionChange: (info) => {
@@ -528,6 +538,7 @@ function handleWindowMessage(event: MessageEvent): void {
           remaining: lastRemoteLiveState.value.remaining,
           status: lastRemoteLiveState.value.status,
           finishedScore: lastRemoteLiveState.value.finishedScore,
+          ...(lastRemoteLiveState.value.board ? { board: lastRemoteLiveState.value.board } : {}),
           updatedAt: lastRemoteLiveState.value.updatedAt,
         })
       }
@@ -559,6 +570,10 @@ function handleWindowMessage(event: MessageEvent): void {
       statusRaw === 'overflow'
         ? statusRaw
         : undefined
+    const board =
+      p.board && typeof p.board === 'object'
+        ? (p.board as GameDuelLiveBoardSnapshot)
+        : undefined
     liveSession.updateLocalState(
       {
         ...(typeof p.score === 'number' ? { score: p.score } : {}),
@@ -566,6 +581,7 @@ function handleWindowMessage(event: MessageEvent): void {
         ...(typeof p.remaining === 'number' ? { remaining: p.remaining } : {}),
         ...(status ? { status } : {}),
         ...(typeof p.finishedScore === 'number' ? { finishedScore: p.finishedScore } : {}),
+        ...(board ? { board } : {}),
       },
       Boolean(p.immediate),
     )
