@@ -68,6 +68,7 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
   let pollTimer: ReturnType<typeof setInterval> | null = null
   let channel: BroadcastChannel | null = null
   let inFlight: Promise<void> | null = null
+  let generation = 0
 
   function broadcastSync(): void {
     try {
@@ -114,11 +115,12 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
 
   async function refresh(silent = true): Promise<void> {
     if (!session.authenticated) return
+    const mine = generation
     if (ledger.activeMembers.length === 0) {
       await ledger.ensure()
     }
     const me = currentMember.value
-    if (!me) return
+    if (mine !== generation || !session.authenticated || !me) return
     if (inFlight) return inFlight
 
     if (!silent) loading.value = true
@@ -127,13 +129,15 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
         const data = await api.get<GameDuelsResponse>(
           `/api/game-duels?memberId=${encodeURIComponent(me.id)}`,
         )
-        applyResponse(data)
+        if (mine === generation && session.authenticated && me.id === currentMember.value?.id) applyResponse(data)
       } catch {
         // 离线或数据库尚未迁移时静默降级，不影响主站与单机游玩
-        serverAvailable.value = false
+        if (mine === generation) serverAvailable.value = false
       } finally {
-        loading.value = false
-        inFlight = null
+        if (mine === generation) {
+          loading.value = false
+          inFlight = null
+        }
       }
     })()
 
@@ -316,6 +320,9 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
 
   function reset(): void {
     stopPolling()
+    generation++
+    inFlight = null
+    loading.value = false
     incoming.value = []
     outgoing.value = []
     active.value = []

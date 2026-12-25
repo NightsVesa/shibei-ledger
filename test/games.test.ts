@@ -27,6 +27,8 @@ import {
   scheduleIdleGamePrefetch,
 } from '@/lib/game-prefetch'
 import { useSessionStore } from '@/stores/session'
+import { useGameDuelsStore } from '@/stores/game-duels'
+import { useLedgerStore } from '@/stores/ledger'
 import ArcadeView from '@/views/ArcadeView.vue'
 import GamePlayView from '@/views/GamePlayView.vue'
 import GamesView from '@/views/GamesView.vue'
@@ -331,6 +333,33 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
       else Reflect.deleteProperty(navigator, 'connection')
       document.head.querySelectorAll('link[rel="prefetch"]').forEach((el) => el.remove())
       vi.useRealTimers()
+    }
+  })
+
+  test('公开战局先显示游戏，登录后才查战局，失效后停止轮询', async () => {
+    const session = useSessionStore()
+    session.status = 'checking'
+    const fetchDuel = vi.spyOn(useGameDuelsStore(), 'fetchDuel').mockResolvedValue(null)
+    vi.spyOn(useLedgerStore(), 'ensure').mockResolvedValue(undefined)
+    const router = makeRouter()
+    await router.push('/games/fruit-merge?duelId=test')
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const wrapper = mount(GamePlayView, { global: { plugins: [router] } })
+    try {
+      expect(wrapper.find('iframe').exists()).toBe(true)
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(fetchDuel).not.toHaveBeenCalled()
+      session.status = 'authenticated'
+      await flushPromises()
+      expect(fetchDuel).toHaveBeenCalledWith('test')
+      session.status = 'anonymous'
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(fetchDuel).toHaveBeenCalledTimes(1)
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+      vi.restoreAllMocks()
     }
   })
 

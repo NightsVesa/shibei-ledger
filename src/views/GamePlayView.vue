@@ -157,15 +157,15 @@ async function syncActiveDuel(): Promise<void> {
     stopDuelPoll()
     return
   }
-  if (session.authenticated && ledger.activeMembers.length === 0) {
-    await ledger.ensure()
-  }
+  if (!session.authenticated) return
+  if (ledger.activeMembers.length === 0) await ledger.ensure()
+  if (!session.authenticated || id !== duelId.value) return
   const hadDuel = Boolean(activeDuel.value)
   if (!hadDuel) duelLoading.value = true
   try {
     const prevStatus = activeDuel.value?.status
     const fetched = await duels.fetchDuel(id)
-    if (fetched) {
+    if (fetched && session.authenticated && id === duelId.value) {
       activeDuel.value = fetched
       if (prevStatus === 'accepted' && fetched.status === 'completed') {
         const verdict =
@@ -184,7 +184,7 @@ async function syncActiveDuel(): Promise<void> {
 function startDuelPoll(): void {
   stopDuelPoll()
   const id = duelId.value
-  if (!id) return
+  if (!id || !session.authenticated) return
   // 优先从 Pinia 内存缓存零等待回填对局信息，避免阻塞 iframe 首帧挂载
   const cached = duels.findCachedDuel(id)
   if (cached) {
@@ -426,9 +426,10 @@ function handleWindowMessage(event: MessageEvent): void {
 }
 
 watch(
-  duelId,
+  [duelId, () => session.authenticated],
   () => {
     activeDuel.value = null
+    duelLoading.value = false
     startDuelPoll()
   },
   { immediate: true },
