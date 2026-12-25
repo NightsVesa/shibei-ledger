@@ -367,4 +367,37 @@ describe('/api/game-duels 双人记账成员对战接口', () => {
     expect(finishRes.body?.duel.winnerName).toBe('小红')
     expect(finishRes.body?.duel.isDraw).toBe(false)
   })
+
+  test('对方先写入时重新合并，不接受客户端指定的胜者', async () => {
+    const row = { ...BASE_DUEL, status: 'accepted' }
+    const selectRow = (duel: typeof row) => ({ from: () => ({ where: () => ({ limit: async () => [duel] }) }) })
+    mockSelect.mockReturnValueOnce(selectRow(row))
+      .mockReturnValueOnce(selectRow({ ...row, challengerScore: 100 }))
+      .mockReturnValueOnce({ from: async () => [] })
+    // 第一次条件更新未命中，模拟对方在读取后抢先交分。
+    mockUpdate.mockReturnValueOnce({ set: () => ({ where: () => ({ returning: async () => [] }) }) })
+      .mockReturnValueOnce({ set: (values: object) => ({
+        where: () => ({ returning: async () => [{ ...row, ...values }] }),
+      }) })
+    const result = await invoke(itemHandler, {
+      method: 'PATCH', params: { id: DUEL_ID },
+      body: { action: 'submit-score', memberId: MEMBER_B, score: 50, winner: 'opponent' },
+    })
+    expect(result.body?.duel).toMatchObject({
+      challengerScore: 100, opponentScore: 50, winnerMemberId: MEMBER_A, status: 'completed', liveState: null,
+    })
+  })
+
+  test('拒绝冰球客机交分和未到赛点的结算', async () => {
+    for (const memberId of [MEMBER_A, MEMBER_B]) {
+      mockSelect.mockReturnValueOnce({ from: () => ({ where: () => ({ limit: async () =>
+        [{ ...BASE_DUEL, gameSlug: 'neon-air-hockey', status: 'accepted' }] }) }) })
+      const result = await invoke(itemHandler, {
+        method: 'PATCH', params: { id: DUEL_ID },
+        body: { action: 'submit-score', memberId, score: memberId === MEMBER_B ? 7 : 6, opponentScore: 4 },
+      })
+      expect(result.status).toBe(409)
+    }
+    expect(mockUpdate).not.toHaveBeenCalled()
+  })
 })
