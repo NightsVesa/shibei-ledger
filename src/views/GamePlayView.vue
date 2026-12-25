@@ -5,6 +5,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import type { GameDuelDto } from '@shared/contracts'
+import { duelScore, gameDuelLiveSideSchema } from '@shared/duel-live'
+import { ApiError } from '@/lib/api'
+import type { MultiplayerGameSlug } from '@shared/domain'
 import GameArtwork from '@/components/GameArtwork.vue'
 import ReceiptPaper from '@/components/receipt/ReceiptPaper.vue'
 import ReceiptRule from '@/components/receipt/ReceiptRule.vue'
@@ -13,9 +16,14 @@ import {
   getMinigameBySlug,
   isMinigameBridgeEvent,
   isMinigameMode,
-  type MinigameBridgeEvent,
+  type MinigameBridgeEventType,
   type MinigameMode,
 } from '@/config/games'
+import {
+  createDuelLiveSession,
+  type DuelConnectionInfo,
+  type DuelLiveSession,
+} from '@/lib/duel-live-sync'
 import {
   buildMinigameEntryUrl,
   loadDuelPlayers,
@@ -52,7 +60,22 @@ const challengeCode = computed(() => {
 
 const activeDuel = ref<GameDuelDto | null>(null)
 const duelLoading = ref(false)
+const sendingChallenge = ref(false)
+const duelConnection = ref<DuelConnectionInfo>({ transport: 'connecting', peerOnline: false })
+const frameReady = ref(false)
+const matchStarted = ref(false)
+let startTimer: ReturnType<typeof setTimeout> | undefined
+const pendingScore = ref<{ id: string; data: Parameters<typeof duels.submitScore>[1] } | null>(null)
+const submitting = ref(false)
+let submitted = false
+const liveLocalScore = ref<number | null>(null)
+const liveRemoteScore = ref<number | null>(null)
 let duelPollTimer: ReturnType<typeof setInterval> | null = null
+let liveSession: DuelLiveSession | null = null
+
+const isDualMemberReady = computed(
+  () => session.authenticated && Boolean(duels.currentMember) && Boolean(duels.defaultOpponent),
+)
 
 const activeMode = computed<MinigameMode>(() => {
   const current = game.value
@@ -61,6 +84,8 @@ const activeMode = computed<MinigameMode>(() => {
     return activeDuel.value.mode
   }
   const rawMode = route.query.mode
+  if (duelId.value && !session.authenticated) return 'solo'
+  if (rawMode === 'duel-online' && !duelId.value) return 'solo'
   if (isMinigameMode(rawMode) && current.modes.includes(rawMode)) {
     return rawMode
   }
@@ -74,7 +99,11 @@ const resolvedPlayers = computed<DuelPlayers>(() => {
   const duel = activeDuel.value
   const me = duels.currentMember
   if (duel) {
-    if (duel.mode === 'duel-seed' && me && duel.opponentMemberId === me.id) {
+    if (
+      (duel.mode === 'duel-online' || duel.mode === 'duel-seed') &&
+      me &&
+      duel.opponentMemberId === me.id
+    ) {
       return { p1: duel.opponentName, p2: duel.challengerName }
     }
     return { p1: duel.challengerName, p2: duel.opponentName }
@@ -94,6 +123,14 @@ const duelRole = computed<'challenger' | 'opponent' | null>(() => {
   return null
 })
 
+const duelConnectionLabel = computed(() => {
+  if (activeMode.value !== 'duel-online') return ''
+  if (activeDuel.value?.status === 'completed') return '已结算'
+  if (duelConnection.value.transport === 'p2p') return '⚡ 直连'
+  if (duelConnection.value.peerOnline) return '🌐 联机'
+  return '📡 等待对手'
+})
+
 const duelBannerText = computed(() => {
   const duel = activeDuel.value
   if (!duel) return ''
@@ -101,19 +138,25 @@ const duelBannerText = computed(() => {
     const verdict = duel.isDraw || !duel.winnerName ? '双方打成平手' : `${duel.winnerName} 获胜`
     return `${duel.challengerName} ${duel.challengerScore ?? 0} : ${duel.opponentScore ?? 0} ${duel.opponentName} · ${verdict}`
   }
-  const cText = duel.challengerScore !== null ? `${duel.challengerScore}分` : '激战中'
-  const oText = duel.opponentScore !== null ? `${duel.opponentScore}分` : '激战中'
+  const isOpp = duelRole.value === 'opponent'
+  const cLive = isOpp ? liveRemoteScore.value : liveLocalScore.value
+  const oLive = isOpp ? liveLocalScore.value : liveRemoteScore.value
+  const cVal = duel.challengerScore ?? cLive ?? duel.liveState?.challenger?.score ?? null
+  const oVal = duel.opponentScore ?? oLive ?? duel.liveState?.opponent?.score ?? null
+  const cText = cVal !== null ? `${cVal}分` : '激战中'
+  const oText = oVal !== null ? `${oVal}分` : '激战中'
   return `${duel.challengerName}(${cText}) VS ${duel.opponentName}(${oText})`
 })
 
 const iframeSrc = computed(() => {
   const current = game.value
   if (!current) return ''
-  if (duelId.value && duelLoading.value && !activeDuel.value) return ''
+  if (duelId.value && !session.authenticated) return current.entryUrl
+  if (duelId.value && (!activeDuel.value || !duelRole.value || activeDuel.value.gameSlug !== current.slug)) return ''
   return buildMinigameEntryUrl(current, {
     mode: activeMode.value,
     players: resolvedPlayers.value,
-    challengeCode: challengeCode.value,
+    challengeCode: duelId.value ? null : challengeCode.value,
     seed: activeDuel.value?.seed ?? null,
     duelId: activeDuel.value?.id ?? duelId.value,
     role: duelRole.value,
@@ -123,6 +166,7 @@ const iframeSrc = computed(() => {
 const stageThemeColor = computed(() => game.value?.themeColor ?? '#9ee095')
 
 const stageContainerEl = ref<HTMLElement | null>(null)
+const iframeEl = ref<HTMLIFrameElement | null>(null)
 const iframeKey = ref(0)
 const loading = ref(true)
 const loadError = ref<string | null>(null)
@@ -130,7 +174,7 @@ const waitPreparedReady = ref(false)
 const preparedFailed = ref(false)
 const isNativeFullscreen = ref(false)
 const isImmersive = ref(false)
-const lastBridgeEvent = ref<MinigameBridgeEvent | null>(null)
+const lastBridgeType = ref<MinigameBridgeEventType | ''>('')
 
 const isFullscreen = computed(() => isNativeFullscreen.value || isImmersive.value)
 
@@ -150,6 +194,248 @@ function stopDuelPoll(): void {
   }
 }
 
+function stopLiveSession(): void {
+  if (liveSession) {
+    liveSession.stop()
+    liveSession = null
+  }
+  clearTimeout(startTimer)
+  matchStarted.value = false
+  liveLocalScore.value = null
+  liveRemoteScore.value = null
+  duelConnection.value = { transport: 'connecting', peerOnline: false }
+}
+
+function postToGame(type: string, payload: Record<string, unknown>): void {
+  const win = iframeEl.value?.contentWindow
+  const current = game.value
+  if (!win || !current) return
+  try {
+    win.postMessage(
+      {
+        source: 'shibei-host',
+        gameId: current.id,
+        type,
+        payload,
+      },
+      window.location.origin,
+    )
+  } catch {
+    // 忽略 iframe 尚未挂载或切换过程中的消息异常
+  }
+}
+
+function buildResolvedPayload(duel: GameDuelDto): Record<string, unknown> {
+  const role = duelRole.value
+  const myScore = role === 'opponent' ? (duel.opponentScore ?? 0) : (duel.challengerScore ?? 0)
+  const rivalScore = role === 'opponent' ? (duel.challengerScore ?? 0) : (duel.opponentScore ?? 0)
+  const myName = role === 'opponent' ? duel.opponentName : duel.challengerName
+  const rivalName = role === 'opponent' ? duel.challengerName : duel.opponentName
+  const meId = duels.currentMember?.id ?? null
+  const outcome =
+    duel.isDraw || !duel.winnerMemberId
+      ? 'draw'
+      : meId && duel.winnerMemberId === meId
+        ? 'win'
+        : 'lose'
+  return {
+    duelId: duel.id,
+    myName,
+    rivalName,
+    myScore,
+    rivalScore,
+    winnerName: duel.winnerName,
+    isDraw: duel.isDraw,
+    outcome,
+  }
+}
+
+function handleDuelCompleted(duel: GameDuelDto): void {
+  pendingScore.value = null
+  const prevStatus = activeDuel.value?.status
+  activeDuel.value = duel
+  stopDuelPoll()
+  postToGame('duel-resolved', buildResolvedPayload(duel))
+  if (prevStatus !== 'completed') {
+    const verdict =
+      duel.isDraw || !duel.winnerName ? '双方打成平手！' : `${duel.winnerName} 获胜！`
+    toast.success(
+      `双机对战已结算：${duel.challengerName} ${duel.challengerScore ?? 0}:${duel.opponentScore ?? 0} ${duel.opponentName}（${verdict}）`,
+    )
+  }
+}
+
+function handleEnded(duel: GameDuelDto): void {
+  if (duel.id !== duelId.value) return
+  stopLiveSession()
+  stopDuelPoll()
+  toast.info(duel.status === 'accepted'
+    ? '本局已在其他页面启动，无法从头重开。请回到原页面，或等待对局超时。'
+    : '对局已取消或超时，请重新发起挑战。')
+  void duels.refresh(true)
+  void router.replace({ name: 'games' })
+}
+
+function leaveMatch(): void {
+  const duel = activeDuel.value
+  if (session.authenticated && liveSession && duel?.status === 'accepted' && matchStarted.value && !submitted && !pendingScore.value) {
+    void duels.cancelChallenge(duel.id)
+  }
+  stopLiveSession()
+  pendingScore.value = null
+  submitting.value = false
+  submitted = false
+}
+
+async function submitPendingScore(): Promise<void> {
+  const pending = pendingScore.value
+  if (!pending || submitting.value) return
+  submitting.value = true
+  try {
+    for (let attempt = 0; pending === pendingScore.value; attempt++) {
+      try {
+        const updated = await duels.submitScore(pending.id, pending.data)
+        if (!updated || pending !== pendingScore.value) return
+        submitted = true
+        pendingScore.value = null
+        if (updated.status === 'completed') handleDuelCompleted(updated)
+        else if (updated.status === 'accepted') {
+          activeDuel.value = updated
+          postToGame('duel-submitted', {})
+          toast.success('成绩已提交，等待对方完赛。')
+        } else handleEnded(updated)
+        return
+      } catch (err) {
+        if (pending !== pendingScore.value) return
+        if (attempt >= 2 || !(err instanceof ApiError) ||
+            !(err.isNetworkError || err.status >= 500 || err.status === 429)) {
+          toast.error('成绩提交失败，请保持本页并重试。')
+          return
+        }
+        await new Promise(resolve => setTimeout(resolve, 700 * 2 ** attempt))
+      }
+    }
+  } finally {
+    if (!pendingScore.value || pending === pendingScore.value) submitting.value = false
+  }
+}
+
+function startLiveSessionIfNeeded(): void {
+  stopLiveSession()
+  const duel = activeDuel.value
+  const role = duelRole.value
+  const current = game.value
+  if (
+    props.preparing ||
+    !duel ||
+    !role ||
+    !current ||
+    !current.supportsMultiplayer ||
+    activeMode.value !== 'duel-online' ||
+    duel.status === 'completed'
+  ) {
+    return
+  }
+
+  stopDuelPoll()
+  liveSession = createDuelLiveSession({
+    duelId: duel.id,
+    gameSlug: current.slug as MultiplayerGameSlug,
+    role,
+    syncState: (state) => duels.syncLiveState(duel.id, state),
+    fetchDuel: () => duels.fetchDuel(duel.id),
+    onRemoteState: (remote, latestDuel) => {
+      activeDuel.value = latestDuel
+      if (current.slug !== 'neon-air-hockey') liveRemoteScore.value = remote.score
+      postToGame('duel-remote-state', {
+        score: remote.score,
+        progress: remote.progress,
+        remaining: remote.remaining,
+        status: remote.status,
+        finishedScore: remote.finishedScore,
+        ...(remote.board ? { board: remote.board } : {}),
+        updatedAt: remote.updatedAt,
+      })
+    },
+    onRemoteAttack: (attack) => {
+      postToGame('duel-remote-attack', {
+        seq: attack.seq,
+        kind: attack.kind,
+        power: attack.power,
+      })
+    },
+    onRtcMessage: (packet) => {
+      if (packet._kind === 'live-state') {
+        if (typeof packet.score === 'number') {
+          liveRemoteScore.value = packet.score
+        }
+        postToGame('duel-remote-state', packet)
+        return
+      }
+      if (role === 'opponent' && typeof packet.p1Score === 'number' && typeof packet.p2Score === 'number') {
+        liveLocalScore.value = packet.p2Score
+        liveRemoteScore.value = packet.p1Score
+      }
+      postToGame('duel-rtc-msg', packet)
+    },
+    onConnectionChange: (info) => {
+      duelConnection.value = info
+      postToGame('duel-connection', {
+        transport: info.transport,
+        peerOnline: info.peerOnline,
+      })
+    },
+    onEnded: handleEnded,
+    onStart: (startsAt) => {
+      startTimer = setTimeout(() => {
+        if (!liveSession || duel.id !== duelId.value) return
+        matchStarted.value = true
+        postToGame('duel-start', { startsAt })
+      }, Math.max(0, startsAt - Date.now()))
+    },
+    onDuelCompleted: (completed) => {
+      handleDuelCompleted(completed)
+    },
+  })
+  liveSession.start()
+}
+
+async function handleQuickChallenge(): Promise<void> {
+  const current = game.value
+  if (!current || !current.supportsMultiplayer || sendingChallenge.value) return
+  if (!isDualMemberReady.value || !duels.defaultOpponent) {
+    if (current.modes.includes('duel-seed')) {
+      switchMode('duel-seed')
+      toast.info('当前为单人/访客模式，已进入跨设备挑战码 PK；登录双人账簿即可双机实时联机！')
+    } else {
+      toast.info('双机实时联机需要双人账簿：请先在两台手机登录同一账簿并分别选择成员身份。')
+    }
+    return
+  }
+  const duel = activeDuel.value
+  const opponentId = duel
+    ? (duelRole.value === 'opponent' ? duel.challengerMemberId : duel.opponentMemberId)
+    : duels.defaultOpponent.id
+  const opponent = duels.opponentMembers.find(m => m.id === opponentId)
+  if (!opponent) {
+    toast.info('该对手已不可用，请返回大厅重新选择。')
+    return
+  }
+  sendingChallenge.value = true
+  try {
+    await duels.createChallenge({
+      gameSlug: current.slug as MultiplayerGameSlug,
+      mode: 'duel-online',
+      opponentMemberId: opponent.id,
+    })
+    toast.success(`已向 ${opponent.name} 发出《${current.title}》双机对战邀请，对方应战后将自动开局！`)
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '发起双机对战失败，请稍后重试')
+  } finally {
+    sendingChallenge.value = false
+  }
+}
+
 async function syncActiveDuel(): Promise<void> {
   const id = duelId.value
   if (!id) {
@@ -157,27 +443,31 @@ async function syncActiveDuel(): Promise<void> {
     stopDuelPoll()
     return
   }
-  if (!session.authenticated) return
+  if (!session.authenticated || duelLoading.value) return
   if (ledger.activeMembers.length === 0) await ledger.ensure()
-  if (!session.authenticated || id !== duelId.value) return
-  const hadDuel = Boolean(activeDuel.value)
-  if (!hadDuel) duelLoading.value = true
+  if (!session.authenticated || duelLoading.value || id !== duelId.value) return
+  duelLoading.value = true
   try {
-    const prevStatus = activeDuel.value?.status
     const fetched = await duels.fetchDuel(id)
-    if (fetched && session.authenticated && id === duelId.value) {
+    if (!session.authenticated || id !== duelId.value || liveSession) return
+    if (fetched) {
+      if (fetched.gameSlug !== slug.value || fetched.mode === 'duel-local' ||
+          ![fetched.challengerMemberId, fetched.opponentMemberId].includes(duels.currentMember?.id ?? '')) {
+        toast.info('此设备无法加入该对局，请在大厅重新选择成员或发起挑战。')
+        void router.replace({ name: 'games' })
+        return
+      }
+      if (fetched.status !== 'completed' && fetched.status !== 'accepted') {
+        handleEnded(fetched)
+        return
+      }
       activeDuel.value = fetched
-      if (prevStatus === 'accepted' && fetched.status === 'completed') {
-        const verdict =
-          fetched.isDraw || !fetched.winnerName ? '双方平局！' : `${fetched.winnerName} 获胜！`
-        toast.success(
-          `双人对战已结算：${fetched.challengerName} ${fetched.challengerScore ?? 0}:${fetched.opponentScore ?? 0} ${fetched.opponentName}（${verdict}）`,
-        )
-        stopDuelPoll()
+      if (fetched.status === 'completed') {
+        handleDuelCompleted(fetched)
       }
     }
   } finally {
-    duelLoading.value = false
+    if (id === duelId.value) duelLoading.value = false
   }
 }
 
@@ -187,7 +477,7 @@ function startDuelPoll(): void {
   if (!id || !session.authenticated) return
   // 优先从 Pinia 内存缓存零等待回填对局信息，避免阻塞 iframe 首帧挂载
   const cached = duels.findCachedDuel(id)
-  if (cached) {
+  if (cached && cached.mode === 'duel-seed' && cached.status === 'accepted') {
     activeDuel.value = cached
   }
   void syncActiveDuel()
@@ -314,7 +604,7 @@ async function copyShareUrl(url: string): Promise<boolean> {
  * 同源 postMessage 桥接监听：接收游戏内双人对战结算、挑战码分享与退出请求。
  */
 function handleWindowMessage(event: MessageEvent): void {
-  if (event.origin !== window.location.origin) return
+  if (event.origin !== window.location.origin || !iframeEl.value || event.source !== iframeEl.value.contentWindow) return
   if (!isMinigameBridgeEvent(event.data)) return
   if (!game.value || event.data.gameId !== game.value.id) return
 
@@ -332,13 +622,29 @@ function handleWindowMessage(event: MessageEvent): void {
   }
 
   if (props.preparing) return
-  lastBridgeEvent.value = event.data
+  lastBridgeType.value = event.data.type
 
   if (event.data.type === 'ready') {
+    if (liveSession && frameReady.value) {
+      // iframe 自行重新加载会清空游戏，不能沿用原会话继续计分。
+      leaveMatch()
+      void router.replace({ name: 'games' })
+      return
+    }
     waitPreparedReady.value = false
     clearLoadTimer()
     loading.value = false
     loadError.value = null
+    if (activeMode.value === 'duel-online' && activeDuel.value) {
+      postToGame('duel-connection', {
+        transport: duelConnection.value.transport,
+        peerOnline: duelConnection.value.peerOnline,
+      })
+      frameReady.value = true
+      if (activeDuel.value.status === 'completed') {
+        postToGame('duel-resolved', buildResolvedPayload(activeDuel.value))
+      }
+    }
     return
   }
 
@@ -347,48 +653,69 @@ function handleWindowMessage(event: MessageEvent): void {
     return
   }
 
+  if (event.data.type === 'request-duel') {
+    void handleQuickChallenge()
+    return
+  }
+
+  if (event.data.type === 'duel-live-state' && event.data.payload && liveSession) {
+    const p = event.data.payload
+    const parsed = gameDuelLiveSideSchema.safeParse(p)
+    if (!parsed.success || (parsed.data.board && parsed.data.board.kind !== game.value.slug)) return
+    const { score, status, board, finishedScore, progress, remaining } = parsed.data
+    liveLocalScore.value = score
+    liveSession.updateLocalState({ score, status, board, finishedScore, progress, remaining }, Boolean(p.immediate))
+    return
+  }
+
+  if (event.data.type === 'duel-attack' && event.data.payload && liveSession) {
+    const p = event.data.payload
+    if ((p.kind === 'fog' || p.kind === 'garbage') && (p.power === undefined || typeof p.power === 'number')) {
+      liveSession.sendAttack(p.kind, p.power)
+    }
+    return
+  }
+
+  if (event.data.type === 'duel-rtc-send' && event.data.payload && liveSession) {
+    const frame = liveSession.sendRtcPacket(event.data.payload)
+    if (duelRole.value === 'challenger' && frame?.p2Score !== undefined) {
+      liveRemoteScore.value = frame.p2Score
+    }
+    return
+  }
+
   if (event.data.type === 'duel-finish' && event.data.payload) {
     const p = event.data.payload
     const fallbackPlayers = resolvedPlayers.value
-    const mode = p.mode === 'duel-seed' ? 'duel-seed' : 'duel-local'
+    const mode =
+      p.mode === 'duel-online'
+        ? 'duel-online'
+        : p.mode === 'duel-seed'
+          ? 'duel-seed'
+          : 'duel-local'
     const p1Name = typeof p.p1Name === 'string' && p.p1Name.trim() ? p.p1Name.trim() : fallbackPlayers.p1
     const p2Name = typeof p.p2Name === 'string' && p.p2Name.trim() ? p.p2Name.trim() : fallbackPlayers.p2
     const p1Score = typeof p.p1Score === 'number' ? p.p1Score : typeof p.score === 'number' ? p.score : 0
     const p2Score = typeof p.p2Score === 'number' ? p.p2Score : 0
     const winner = parseDuelWinner(p.winner)
-    const activeDuelId =
-      typeof p.duelId === 'string' && p.duelId.trim() ? p.duelId.trim() : duelId.value
-
-    // 若关联了服务端双人成员对战，优先同步回服务端结算
-    if (activeDuelId && session.authenticated) {
-      const serverWinner =
-        mode === 'duel-local'
-          ? winner === 'p1'
-            ? 'challenger'
-            : winner === 'p2'
-              ? 'opponent'
-              : 'draw'
-          : undefined
-
-      void duels
-        .submitScore(activeDuelId, {
+    const activeDuelId = duelId.value
+    if (activeDuelId) {
+      if (!session.authenticated || !duelRole.value || activeDuel.value?.id !== activeDuelId ||
+          activeDuel.value.status !== 'accepted' || mode !== activeDuel.value.mode ||
+          p.duelId !== activeDuelId || pendingScore.value || submitted) return
+      if (mode === 'duel-online' && !matchStarted.value) return
+      const hockey = game.value.slug === 'neon-air-hockey'
+      if (!duelScore.safeParse(p.p1Score ?? p.score).success) return
+      if (hockey && (duelRole.value !== 'challenger' || !duelScore.safeParse(p.p2Score).success)) return
+      pendingScore.value = {
+        id: activeDuelId,
+        data: {
           score: p1Score,
-          ...(mode === 'duel-local' ? { opponentScore: p2Score, winner: serverWinner } : {}),
-        })
-        .then((updated) => {
-          if (!updated) return
-          activeDuel.value = updated
-          if (updated.status === 'completed') {
-            const verdict =
-              updated.isDraw || !updated.winnerName ? '双方打成平手！' : `${updated.winnerName} 获胜！`
-            toast.success(
-              `对战结算：${updated.challengerName} ${updated.challengerScore ?? 0}:${updated.opponentScore ?? 0} ${updated.opponentName}（${verdict}）`,
-            )
-            stopDuelPoll()
-          } else {
-            toast.success(`成绩已提交（${p1Score} 分），等待对方完赛结算…`)
-          }
-        })
+          playerSession: liveSession?.playerSession,
+          ...(hockey ? { opponentScore: p2Score } : {}),
+        },
+      }
+      void submitPendingScore()
       return
     }
 
@@ -428,9 +755,23 @@ function handleWindowMessage(event: MessageEvent): void {
 watch(
   [duelId, () => session.authenticated],
   () => {
+    leaveMatch()
+    frameReady.value = false
     activeDuel.value = null
     duelLoading.value = false
     startDuelPoll()
+  },
+  { immediate: true },
+)
+
+watch(
+  () => [activeDuel.value?.id, activeDuel.value?.status, activeMode.value, duelRole.value, props.preparing, frameReady.value] as const,
+  ([id, status, mode, role, preparing, ready]) => {
+    if (ready && !preparing && id && status === 'accepted' && mode === 'duel-online' && role) {
+      if (!liveSession) startLiveSessionIfNeeded()
+    } else {
+      stopLiveSession()
+    }
   },
   { immediate: true },
 )
@@ -476,6 +817,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearLoadTimer()
   stopDuelPoll()
+  leaveMatch()
   document.removeEventListener('fullscreenchange', syncFullscreenState)
   window.removeEventListener('keydown', handleKeydown)
   window.removeEventListener('message', handleWindowMessage)
@@ -509,12 +851,24 @@ onBeforeUnmount(() => {
         </h1>
 
         <div class="flex shrink-0 items-center gap-1">
-          <!-- 多人游戏快捷单人 / 双人切换（非指定双人战局时展示） -->
+          <!-- 多人游戏双机对战入口（非指定战局时展示） -->
+          <button
+            v-if="game && game.supportsMultiplayer && !duelId && isDualMemberReady && duels.defaultOpponent"
+            type="button"
+            class="mr-0.5 inline-flex min-h-8 items-center gap-1 rounded-md border border-rule bg-paper-sunk px-2 text-xs text-ink transition-colors hover:bg-ink hover:text-paper disabled:opacity-50 max-[370px]:px-1.5"
+            :disabled="sendingChallenge"
+            data-header-challenge-btn
+            @click="handleQuickChallenge"
+          >
+            <Swords :size="11" aria-hidden="true" />
+            <span>{{ sendingChallenge ? '邀请中' : `约${duels.defaultOpponent.name}` }}</span>
+          </button>
+
           <div
-            v-if="game && game.supportsMultiplayer && !duelId"
+            v-else-if="game && game.supportsMultiplayer && !duelId && game.modes.includes('duel-seed')"
             class="mr-0.5 flex items-center overflow-hidden rounded-md border border-rule bg-paper-sunk"
             role="group"
-            aria-label="切换单人或双人对战模式"
+            aria-label="切换单人或挑战码对战模式"
           >
             <button
               type="button"
@@ -528,17 +882,17 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="inline-flex min-h-8 items-center gap-0.5 px-2 text-xs transition-colors max-[370px]:px-1"
-              :aria-pressed="activeMode !== 'solo'"
-              :class="activeMode !== 'solo' ? 'bg-ink text-paper' : 'text-ink-soft hover:text-ink'"
-              @click="switchMode('duel-local')"
+              :aria-pressed="activeMode === 'duel-seed'"
+              :class="activeMode === 'duel-seed' ? 'bg-ink text-paper' : 'text-ink-soft hover:text-ink'"
+              @click="switchMode('duel-seed')"
             >
               <Swords :size="10" aria-hidden="true" />
-              双人
+              挑战码
             </button>
           </div>
 
           <button
-            v-if="game"
+            v-if="game && activeMode !== 'duel-online'"
             type="button"
             class="inline-flex size-9 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-paper-sunk hover:text-ink active:bg-rule-soft"
             title="刷新重开"
@@ -572,7 +926,9 @@ onBeforeUnmount(() => {
           <Swords :size="11" class="shrink-0" aria-hidden="true" />
           <span class="truncate">{{ duelBannerText }}</span>
         </span>
-        <span class="shrink-0 text-ink-soft">种子 #{{ activeDuel.seed }}</span>
+        <span class="shrink-0 text-ink-soft">
+          {{ duelConnectionLabel || `种子 #${activeDuel.seed}` }}
+        </span>
       </div>
     </header>
 
@@ -603,7 +959,7 @@ onBeforeUnmount(() => {
           ? 'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]'
           : 'sm:p-3'
       "
-      :data-bridge-ready="lastBridgeEvent?.type ?? ''"
+      :data-bridge-ready="lastBridgeType"
     >
       <div
         ref="stageContainerEl"
@@ -627,6 +983,17 @@ onBeforeUnmount(() => {
         >
           <Minimize2 :size="14" :stroke-width="2" aria-hidden="true" />
         </button>
+        <div
+          v-if="frameReady && activeDuel?.status === 'accepted' && !matchStarted"
+          class="absolute inset-0 z-20 grid place-items-center bg-black/45 text-white"
+          role="status"
+        >等待双方就绪…</div>
+        <button
+          v-if="pendingScore && !submitting"
+          type="button"
+          class="absolute top-4 left-1/2 z-30 -translate-x-1/2 rounded-lg bg-ink px-4 py-2 text-paper"
+          @click="submitPendingScore"
+        >重试提交成绩</button>
         <!-- 加载骨架遮罩 -->
         <div
           v-if="(loading || !iframeSrc) && !loadError"
@@ -651,11 +1018,11 @@ onBeforeUnmount(() => {
         >
           <p class="alert text-[0.875rem]">{{ loadError }}</p>
           <div class="flex w-full max-w-[16rem] flex-col gap-2">
-            <Button size="default" class="w-full" @click="reloadGame">
+            <Button v-if="!frameReady" size="default" class="w-full" @click="reloadGame">
               <RotateCw :size="14" aria-hidden="true" />
               重新加载
             </Button>
-            <Button as-child variant="outline" size="default" class="w-full">
+            <Button v-if="activeMode !== 'duel-online'" as-child variant="outline" size="default" class="w-full">
               <a :href="iframeSrc || game.entryUrl" target="_blank" rel="noopener noreferrer">
                 <ExternalLink :size="14" aria-hidden="true" />
                 新窗口打开
@@ -667,6 +1034,8 @@ onBeforeUnmount(() => {
         <!-- 同源沙箱 iframe：保留脚本、同源本地存档、WebGL 与音频解锁 -->
         <iframe
           v-if="iframeSrc"
+          ref="iframeEl"
+          :inert="activeMode === 'duel-online' && !matchStarted && activeDuel?.status !== 'completed'"
           :key="`${game.id}-${activeMode}-${duelId ?? ''}-${challengeCode ?? ''}-${iframeKey}`"
           :src="iframeSrc"
           :data-preparing="preparing ? '' : undefined"

@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>合成大西瓜 · 爆爽版</title>
-  <link rel="preload" href="../_shared/arcade-kit.js" as="script" />
-  <link rel="preload" href="js/game.js?v=2" as="script" />
-  <link rel="stylesheet" href="css/style.css?v=2" />
+  <link rel="preload" href="../_shared/arcade-kit.js?v=3" as="script" />
+  <link rel="preload" href="js/game.js?v=6" as="script" />
+  <link rel="stylesheet" href="css/style.css?v=3" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -31,7 +31,7 @@
       </div>
 
       <div class="hud-right">
-        <button id="btn-mode-toggle" type="button" class="pill-btn" title="切换单人/双人对战">⚔️ 双人</button>
+        <button id="btn-mode-toggle" type="button" class="pill-btn" title="邀请好友双机实时对战">📱 双机对战</button>
         <button id="btn-sfx" type="button" class="icon-btn" title="音效开关" aria-label="音效开关">🔊</button>
         <button id="btn-restart" type="button" class="icon-btn" title="重开一局" aria-label="重开一局">↻</button>
       </div>
@@ -81,14 +81,14 @@
       </button>
     </footer>
 
-    <!-- 双人同屏对战主容器 -->
+    <!-- 双机分屏实时对战主容器（上方对手实时画面 · 下方我方操控果罐） -->
     <section id="duel-stage" class="duel-stage hidden">
-      <div id="p2-panel" class="duel-half p2-half face-flip">
+      <div id="p2-panel" class="duel-half p2-half spectator-half">
         <canvas id="p2-canvas"></canvas>
+        <div id="p2-waiting" class="spectator-waiting">📡 等待对手进入果罐…</div>
         <div id="p2-toast" class="half-toast hidden"></div>
         <div class="half-tag p2-tag">
-          <span id="p2-name-tag">蓝方</span>
-          <span class="half-key-hint">← → / Enter</span>
+          <span id="p2-name-tag">👀 对手实时画面</span>
         </div>
       </div>
 
@@ -99,10 +99,11 @@
         </div>
         <div class="duel-mid-controls">
           <span id="duel-timer" class="duel-clock">90s</span>
-          <button id="btn-flip" type="button" class="mini-ctrl" title="切换面对面翻转/直立视角">🔄</button>
+          <span id="duel-net-pill" class="mini-ctrl net-pill">📡</span>
+          <button id="btn-flip" type="button" class="mini-ctrl hidden" title="切换视角">🔄</button>
           <button id="btn-duel-sfx" type="button" class="mini-ctrl" title="音效开关">🔊</button>
-          <button id="btn-duel-restart" type="button" class="mini-ctrl" title="重新对战">↻</button>
-          <button id="btn-back-solo" type="button" class="mini-ctrl" title="切回单人模式">单人</button>
+          <button id="btn-duel-restart" type="button" class="mini-ctrl hidden" title="重新对战">↻</button>
+          <button id="btn-back-solo" type="button" class="mini-ctrl hidden" title="切回单人模式">单人</button>
         </div>
         <div class="duel-score-pill p2-pill">
           <strong id="duel-p2-score">0</strong>
@@ -110,12 +111,12 @@
         </div>
       </div>
 
-      <div id="p1-panel" class="duel-half p1-half">
+      <div id="p1-panel" class="duel-half p1-half player-half">
         <canvas id="p1-canvas"></canvas>
         <div id="p1-toast" class="half-toast hidden"></div>
         <div class="half-tag p1-tag">
-          <span id="p1-name-tag">红方</span>
-          <span class="half-key-hint">A D / Space</span>
+          <span id="p1-name-tag">我方果罐</span>
+          <span class="half-key-hint">滑动投放 · A D / Space</span>
         </div>
       </div>
     </section>
@@ -136,7 +137,7 @@
     </div>
   </div>
 
-  <script src="../_shared/arcade-kit.js"></script>
-  <script src="js/game.js?v=2"></script>
+  <script src="../_shared/arcade-kit.js?v=3"></script>
+  <script src="js/game.js?v=6"></script>
 </body>
 </html>

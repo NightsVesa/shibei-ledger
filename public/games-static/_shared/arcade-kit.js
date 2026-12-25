@@ -104,7 +104,7 @@
     const search = new URLSearchParams(global.location ? global.location.search : '');
     const rawMode = search.get('mode');
     const mode =
-      rawMode === 'duel-local' || rawMode === 'duel-seed' || rawMode === 'solo'
+      rawMode === 'duel-online' || rawMode === 'duel-local' || rawMode === 'duel-seed' || rawMode === 'solo'
         ? rawMode
         : 'solo';
     const challengeRaw = search.get('challenge') || '';
@@ -149,6 +149,20 @@
     } catch (_) {
       // 独立窗口打开时忽略跨域/父窗口不可用异常
     }
+  }
+
+  function onHostMessage(gameId, handler) {
+    function listener(event) {
+      if (!event || event.source !== global.parent || event.origin !== global.location.origin) return;
+      const data = event.data;
+      if (!data || data.source !== 'shibei-host' || data.gameId !== gameId) return;
+      if (typeof data.type !== 'string') return;
+      handler(data.type, data.payload || {});
+    }
+    global.addEventListener('message', listener);
+    return function unsubscribe() {
+      global.removeEventListener('message', listener);
+    };
   }
 
   async function copyText(text) {
@@ -313,6 +327,7 @@
     createRng,
     parseParams,
     postBridge,
+    onHostMessage,
     copyText,
     readBestNumber,
     saveBestNumber,

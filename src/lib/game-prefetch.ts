@@ -5,22 +5,22 @@ const THREE_URL = '/games-static/ebike-parking-jam/lib/three.min.js'
 
 export const GAME_ASSET_MANIFEST: Readonly<Record<string, readonly string[]>> = {
   'fruit-merge': [
-    '/games-static/_shared/arcade-kit.js',
+    '/games-static/_shared/arcade-kit.js?v=3',
     '/games-static/fruit-merge/index.html',
-    '/games-static/fruit-merge/css/style.css?v=2',
-    '/games-static/fruit-merge/js/game.js?v=2',
+    '/games-static/fruit-merge/css/style.css?v=3',
+    '/games-static/fruit-merge/js/game.js?v=6',
   ],
   'sheep-stack': [
-    '/games-static/_shared/arcade-kit.js',
+    '/games-static/_shared/arcade-kit.js?v=3',
     '/games-static/sheep-stack/index.html',
-    '/games-static/sheep-stack/css/style.css?v=2',
-    '/games-static/sheep-stack/js/game.js?v=2',
+    '/games-static/sheep-stack/css/style.css?v=3',
+    '/games-static/sheep-stack/js/game.js?v=6',
   ],
   'neon-air-hockey': [
-    '/games-static/_shared/arcade-kit.js',
+    '/games-static/_shared/arcade-kit.js?v=3',
     '/games-static/neon-air-hockey/index.html',
-    '/games-static/neon-air-hockey/css/style.css?v=2',
-    '/games-static/neon-air-hockey/js/game.js?v=3',
+    '/games-static/neon-air-hockey/css/style.css?v=3',
+    '/games-static/neon-air-hockey/js/game.js?v=7',
   ],
   'ebike-parking-jam': [
     '/games-static/ebike-parking-jam/index.html',

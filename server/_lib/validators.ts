@@ -1,5 +1,6 @@
 /** 服务端请求校验，金额使用整数分且上限与前端一致。 */
 import { z } from 'zod'
+import { duelScore, gameDuelLiveSideSchema } from '../../shared/duel-live.ts'
 import {
   ACCOUNT_KINDS,
   ACCOUNT_OWNER_KINDS,
@@ -538,8 +539,6 @@ export type AiChannelTestInput = z.infer<typeof aiChannelTestSchema>
 // 双人小游戏对战邀请与结算
 //
 
-const duelScore = z.number().int('分数必须是整数').min(0, '分数不能为负').max(10_000_000, '分数超出上限')
-
 export const gameDuelQuerySchema = z.object({
   memberId: uuid.optional(),
 })
@@ -568,7 +567,13 @@ export const gameDuelActionSchema = z.discriminatedUnion('action', [
     memberId: uuid,
   }),
   z.object({
+    action: z.literal('sync'),
+    memberId: uuid,
+    state: gameDuelLiveSideSchema.required({ playerSession: true, stateSeq: true }),
+  }),
+  z.object({
     action: z.literal('submit-score'),
+    playerSession: z.string().min(1).max(64).optional(),
     memberId: uuid,
     score: duelScore,
     opponentScore: duelScore.optional(),

@@ -5,10 +5,11 @@ import type {
   GameDuelDto,
   GameDuelResponse,
   GameDuelScoreboardItemDto,
+  GameDuelSideLiveState,
   GameDuelsResponse,
 } from '@shared/contracts'
 import type { GameDuelMode, MultiplayerGameSlug } from '@shared/domain'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import { useLedgerStore } from '@/stores/ledger'
 import { useSessionStore } from '@/stores/session'
 
@@ -234,10 +235,39 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
     }
   }
 
+  async function syncLiveState(
+    duelId: string,
+    state: GameDuelSideLiveState,
+  ): Promise<GameDuelDto | null> {
+    const me = currentMember.value
+    if (!me) return null
+    try {
+      const { duel } = await api.patch<GameDuelResponse>(
+        `/api/game-duels/${encodeURIComponent(duelId)}`,
+        {
+          action: 'sync',
+          memberId: me.id,
+          state,
+        },
+      )
+      if (duel.status === 'completed') {
+        active.value = active.value.filter((d) => d.id !== duel.id)
+        history.value = [duel, ...history.value.filter((d) => d.id !== duel.id)].slice(0, 20)
+      } else {
+        active.value = active.value.map((d) => (d.id === duel.id ? duel : d))
+      }
+      return duel
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) return fetchDuel(duelId)
+      return null
+    }
+  }
+
   async function submitScore(
     duelId: string,
     payload: {
       score: number
+      playerSession?: string
       opponentScore?: number
       winner?: 'challenger' | 'opponent' | 'draw'
     },
@@ -249,6 +279,7 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
         `/api/game-duels/${encodeURIComponent(duelId)}`,
         {
           action: 'submit-score',
+          playerSession: payload.playerSession,
           memberId: me.id,
           score: Math.max(0, Math.round(payload.score)),
           ...(payload.opponentScore !== undefined
@@ -266,8 +297,12 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
       broadcastSync()
       void refresh(true)
       return duel
-    } catch {
-      return null
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        const current = await fetchDuel(duelId)
+        if (current && current.status !== 'accepted') return current
+      }
+      throw error
     }
   }
 
@@ -356,6 +391,7 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
     cancelChallenge,
     findCachedDuel,
     fetchDuel,
+    syncLiveState,
     submitScore,
     consumeReadyToLaunch,
     startPolling,

@@ -31,7 +31,7 @@ const DUEL_ID = '33333333-3333-4333-8333-333333333333'
 const SAMPLE_DUEL: GameDuelDto = {
   id: DUEL_ID,
   gameSlug: 'fruit-merge',
-  mode: 'duel-seed',
+  mode: 'duel-online',
   status: 'pending',
   seed: 654321,
   challengerMemberId: MEMBER_A,
@@ -43,6 +43,7 @@ const SAMPLE_DUEL: GameDuelDto = {
   winnerMemberId: null,
   winnerName: null,
   isDraw: false,
+  liveState: null,
   expiresAt: new Date(Date.now() + 600_000).toISOString(),
   acceptedAt: null,
   completedAt: null,
@@ -127,7 +128,7 @@ describe('双人记账成员对战：绑定成员、弹窗提醒与应战直达�
 
     expect(api.post).toHaveBeenCalledWith('/api/game-duels', {
       gameSlug: 'fruit-merge',
-      mode: 'duel-seed',
+      mode: 'duel-online',
       challengerMemberId: MEMBER_A,
       opponentMemberId: MEMBER_B,
     })
@@ -169,7 +170,7 @@ describe('双人记账成员对战：绑定成员、弹窗提醒与应战直达�
     expect(router.currentRoute.value.name).toBe('game-play')
     expect(router.currentRoute.value.params.slug).toBe('fruit-merge')
     expect(router.currentRoute.value.query.duelId).toBe(DUEL_ID)
-    expect(router.currentRoute.value.query.mode).toBe('duel-seed')
+    expect(router.currentRoute.value.query.mode).toBe('duel-online')
 
     wrapper.unmount()
   })

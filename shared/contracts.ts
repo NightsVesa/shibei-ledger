@@ -592,7 +592,100 @@ export interface ApiErrorBody {
   code: ApiErrorCode
 }
 
+export interface GameDuelLiveAttack {
+  seq: number
+  kind: 'garbage' | 'fog'
+  power: number
+  at: number
+}
+
+export interface GameDuelRtcCandidate {
+  candidate: string
+  sdpMid?: string | null
+  sdpMLineIndex?: number | null
+}
+
+export interface GameDuelLiveRtcSignal {
+  sessionId: string
+  sdp?: string
+  sdpType?: 'offer' | 'answer'
+  candidates?: GameDuelRtcCandidate[]
+  updatedAt: number
+}
+
+export interface GameDuelLiveHockeyFrame {
+  seq: number
+  mx: number
+  my: number
+  puck?: {
+    x: number
+    y: number
+    vx: number
+    vy: number
+    lastHit: 'p1' | 'p2' | 'none'
+    turbo: number
+  }
+  p1Score?: number
+  p2Score?: number
+  p1Big?: number
+  p2Big?: number
+  p1Wide?: number
+  p2Wide?: number
+  powerup?: { id: string; x: number; y: number } | null
+  paused?: boolean
+  matchOver?: boolean
+  winner?: 'p1' | 'p2' | null
+  at: number
+}
+
+export interface GameDuelLiveFruitBall {
+  x: number
+  y: number
+  t: number
+  g?: boolean
+}
+
+export interface GameDuelLiveBoardSnapshot {
+  kind: 'fruit-merge' | 'sheep-stack'
+  seq: number
+  jar?: { width: number; height: number }
+  balls?: GameDuelLiveFruitBall[]
+  aimX?: number
+  curTier?: number
+  danger?: boolean
+  removedIds?: number[]
+  fogIds?: number[]
+  faces?: string[]
+  dock?: string[]
+}
+
+export type GameDuelSideStatus = 'ready' | 'playing' | 'danger' | 'finished' | 'overflow'
+
+export interface GameDuelSideLiveState {
+  playerSession?: string
+  stateSeq?: number
+  attackAck?: number
+  score: number
+  progress: number
+  remaining?: number
+  status: GameDuelSideStatus
+  finishedScore?: number
+  attacks?: GameDuelLiveAttack[]
+  rtc?: GameDuelLiveRtcSignal
+  hockey?: GameDuelLiveHockeyFrame
+  board?: GameDuelLiveBoardSnapshot
+  updatedAt: number
+}
+
+export interface GameDuelLiveState {
+  startsAt?: number
+  challenger: GameDuelSideLiveState | null
+  opponent: GameDuelSideLiveState | null
+}
+
 export interface GameDuelDto {
+  serverTime?: number
+  liveScores?: { challenger: number | null; opponent: number | null }
   id: string
   gameSlug: MultiplayerGameSlug
   mode: GameDuelMode
@@ -607,6 +700,7 @@ export interface GameDuelDto {
   winnerMemberId: string | null
   winnerName: string | null
   isDraw: boolean
+  liveState: GameDuelLiveState | null
   expiresAt: string
   acceptedAt: string | null
   completedAt: string | null

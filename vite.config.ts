@@ -134,6 +134,11 @@ export default defineConfig({
               priority: 30,
             },
             {
+              name: 'vendor-zod',
+              test: /[\\/]node_modules[\\/]zod[\\/]/,
+              priority: 25,
+            },
+            {
               name: 'vendor-db',
               test: /[\\/]node_modules[\\/]dexie[\\/]/,
               priority: 25,

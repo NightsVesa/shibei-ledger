@@ -128,7 +128,7 @@ export const GAME_DUEL_STATUSES = [
 ] as const
 export type GameDuelStatus = (typeof GAME_DUEL_STATUSES)[number]
 
-export const GAME_DUEL_MODES = ['duel-local', 'duel-seed'] as const
+export const GAME_DUEL_MODES = ['duel-local', 'duel-seed', 'duel-online'] as const
 export type GameDuelMode = (typeof GAME_DUEL_MODES)[number]
 
 export const MULTIPLAYER_GAME_SLUGS = ['fruit-merge', 'sheep-stack', 'neon-air-hockey'] as const

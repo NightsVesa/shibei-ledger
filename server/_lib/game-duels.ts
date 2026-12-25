@@ -1,5 +1,6 @@
 /** 双人小游戏对战查询、成员校验与胜负判定辅助模块。 */
-import { desc, eq, inArray, isNull } from 'drizzle-orm'
+import { desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { gameDuels, members, type GameDuel } from '../../db/schema.ts'
 import type { GameDuelDto, GameDuelsResponse } from '../../shared/contracts.ts'
 import { db } from './db.ts'
@@ -12,7 +13,8 @@ export function generateDuelSeed(): number {
 }
 
 export function effectiveDuelStatus(row: GameDuel, now: Date): GameDuel['status'] {
-  if (row.status === 'pending' && row.expiresAt.getTime() <= now.getTime()) {
+  if ((row.status === 'pending' || (row.mode === 'duel-online' && row.status === 'accepted')) &&
+      row.expiresAt.getTime() <= now.getTime()) {
     return 'expired'
   }
   return row.status
@@ -39,18 +41,13 @@ export function mapGameDuelDto(
     winnerMemberId: row.winnerMemberId,
     winnerName: row.winnerMemberId ? (memberNames.get(row.winnerMemberId) ?? null) : null,
     isDraw: row.isDraw,
+    serverTime: now.getTime(),
+    liveState: status === 'accepted' ? row.liveState ?? null : null,
     expiresAt: row.expiresAt.toISOString(),
     acceptedAt: row.acceptedAt ? row.acceptedAt.toISOString() : null,
     completedAt: row.completedAt ? row.completedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
   }
-}
-
-export async function loadMemberNameMap(): Promise<Map<string, string>> {
-  const rows = await db()
-    .select({ id: members.id, name: members.name })
-    .from(members)
-  return new Map(rows.map((row) => [row.id, row.name]))
 }
 
 export async function assertDistinctActiveMembers(
@@ -73,15 +70,28 @@ export async function assertDistinctActiveMembers(
   return map
 }
 
-export async function loadGameDuelById(id: string): Promise<GameDuelDto | null> {
+export async function loadGameDuelById(id: string, includeLiveState: boolean) {
+  const challenger = alias(members, 'challenger')
+  const opponent = alias(members, 'opponent')
   const [row] = await db()
-    .select()
+    .select({
+      ...getTableColumns(gameDuels),
+      // 高频 sync 只需确认参与者、状态和游戏，最新快照由 UPDATE RETURNING 返回。
+      liveState: includeLiveState ? gameDuels.liveState : sql<GameDuel['liveState']>`null::jsonb`,
+      challengerName: challenger.name,
+      opponentName: opponent.name,
+    })
     .from(gameDuels)
+    .innerJoin(challenger, eq(challenger.id, gameDuels.challengerMemberId))
+    .innerJoin(opponent, eq(opponent.id, gameDuels.opponentMemberId))
     .where(eq(gameDuels.id, id))
     .limit(1)
   if (!row) return null
-  const memberNames = await loadMemberNameMap()
-  return mapGameDuelDto(row, memberNames)
+  const names = new Map([
+    [row.challengerMemberId, row.challengerName],
+    [row.opponentMemberId, row.opponentName],
+  ])
+  return { row, names }
 }
 
 export async function loadGameDuelsResponse(memberId?: string): Promise<GameDuelsResponse> {
@@ -91,7 +101,17 @@ export async function loadGameDuelsResponse(memberId?: string): Promise<GameDuel
       .from(members)
       .where(isNull(members.archivedAt)),
     db()
-      .select()
+      .select({
+        ...getTableColumns(gameDuels),
+        // 大厅仅需要比分，不向轮询列表和战绩发送 SDP、ICE 或棋盘。
+        liveState: sql<GameDuel['liveState']>`null::jsonb`,
+        liveScores: sql<GameDuelDto['liveScores']>`case when ${gameDuels.status} = 'accepted' then
+          jsonb_build_object(
+            'challenger', ${gameDuels.liveState} #> '{challenger,score}',
+            'opponent', coalesce(${gameDuels.liveState} #> '{challenger,hockey,p2Score}',
+              ${gameDuels.liveState} #> '{opponent,score}')
+          ) end`,
+      })
       .from(gameDuels)
       .orderBy(desc(gameDuels.createdAt))
       .limit(50),
@@ -99,7 +119,10 @@ export async function loadGameDuelsResponse(memberId?: string): Promise<GameDuel
 
   const allMemberNames = new Map(memberRows.map((m) => [m.id, m.name]))
   const now = new Date()
-  const mapped = duelRows.map((row) => mapGameDuelDto(row, allMemberNames, now))
+  const mapped = duelRows.map((row) => ({
+    ...mapGameDuelDto(row, allMemberNames, now),
+    ...(row.liveScores ? { liveScores: row.liveScores } : {}),
+  }))
 
   const incoming = memberId
     ? mapped.filter((d) => d.status === 'pending' && d.opponentMemberId === memberId)

@@ -183,10 +183,12 @@ describe('双人对战工具与挑战码编解码', () => {
     )
     expect(
       buildMinigameEntryUrl(fruit, {
-        mode: 'duel-local',
+        mode: 'duel-online',
         players: { p1: '小拾', p2: '小贝' },
+        duelId: 'duel-1',
+        role: 'challenger',
       }),
-    ).toContain('/games-static/fruit-merge/index.html?mode=duel-local&')
+    ).toContain('/games-static/fruit-merge/index.html?mode=duel-online&')
   })
 })
 
@@ -232,8 +234,9 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     const playLink = wrapper.find('a[href="/games/ebike-parking-jam"]')
     expect(playLink.exists()).toBe(true)
 
-    const duelLink = wrapper.find('a[href="/games/neon-air-hockey?mode=duel-local"]')
-    expect(duelLink.exists()).toBe(true)
+    // 大厅不再把单手机分屏「同屏双人」作为入口，访客态提供跨设备挑战码或双机联机引导
+    expect(wrapper.find('a[href="/games/neon-air-hockey?mode=duel-local"]').exists()).toBe(false)
+    expect(wrapper.find('a[href="/games/fruit-merge?mode=duel-seed"]').exists()).toBe(true)
 
     // 筛选「双人对战」后只显示支持双人对战的 3 款游戏
     const tabs = wrapper.findAll('[role="tab"]')
@@ -278,6 +281,7 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     expect(wrapper.find('[role="status"]').exists()).toBe(true)
     window.dispatchEvent(new MessageEvent('message', {
       origin: window.location.origin,
+      source: (wrapper.get('iframe').element as HTMLIFrameElement).contentWindow,
       data: { source: 'shibei-minigame', gameId: 'ebike-parking-jam', type: 'ready' },
     }))
     await flushPromises()
@@ -300,6 +304,7 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     expect(wrapper.find('iframe').exists()).toBe(true)
     window.dispatchEvent(new MessageEvent('message', {
       origin: window.location.origin,
+      source: (wrapper.get('iframe').element as HTMLIFrameElement).contentWindow,
       data: { source: 'shibei-minigame', gameId: 'ebike-parking-jam', type: 'error' },
     }))
     await flushPromises()
@@ -346,7 +351,7 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const wrapper = mount(GamePlayView, { global: { plugins: [router] } })
     try {
-      expect(wrapper.find('iframe').exists()).toBe(true)
+      expect(wrapper.get('iframe').attributes('src')).toBe('/games-static/fruit-merge/index.html')
       await vi.advanceTimersByTimeAsync(6000)
       expect(fetchDuel).not.toHaveBeenCalled()
       session.status = 'authenticated'
@@ -397,9 +402,9 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     expect(wrapper.find('header').exists()).toBe(true)
   })
 
-  test('多人游戏游玩页支持单双人快捷切换并接收 duel-finish 战绩桥接事件', async () => {
+  test('多人游戏游玩页支持跨设备模式并接收 duel-finish 战绩桥接事件', async () => {
     const router = makeRouter()
-    await router.push('/games/fruit-merge?mode=duel-local')
+    await router.push('/games/fruit-merge?mode=duel-seed')
     await router.isReady()
 
     const wrapper = mount(GamePlayView, {
@@ -407,17 +412,18 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     })
 
     const iframe = wrapper.find('iframe')
-    expect(iframe.attributes('src')).toContain('/games-static/fruit-merge/index.html?mode=duel-local')
+    expect(iframe.attributes('src')).toContain('/games-static/fruit-merge/index.html?mode=duel-seed')
 
     window.dispatchEvent(
       new MessageEvent('message', {
         origin: window.location.origin,
+        source: (iframe.element as HTMLIFrameElement).contentWindow,
         data: {
           source: 'shibei-minigame',
           gameId: 'fruit-merge',
           type: 'duel-finish',
           payload: {
-            mode: 'duel-local',
+            mode: 'duel-seed',
             p1Name: '红方',
             p2Name: '蓝方',
             p1Score: 1520,
@@ -431,6 +437,7 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     const saved = loadDuelHistory()
     expect(saved).toHaveLength(1)
     expect(saved[0]?.gameId).toBe('fruit-merge')
+    expect(saved[0]?.mode).toBe('duel-seed')
     expect(saved[0]?.winner).toBe('p1')
     expect(saved[0]?.p1Score).toBe(1520)
 
