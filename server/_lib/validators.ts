@@ -546,7 +546,7 @@ export const gameDuelQuerySchema = z.object({
 export const gameDuelCreateSchema = z
   .object({
     gameSlug: z.enum(MULTIPLAYER_GAME_SLUGS),
-    mode: z.enum(GAME_DUEL_MODES).default('duel-online'),
+    mode: z.enum(GAME_DUEL_MODES).default('duel-seed'),
     challengerMemberId: uuid,
     opponentMemberId: uuid,
     seed: z.number().int().min(1).max(2_147_483_646).optional(),
@@ -569,10 +569,11 @@ export const gameDuelActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('sync'),
     memberId: uuid,
-    state: gameDuelLiveSideSchema,
+    state: gameDuelLiveSideSchema.required({ playerSession: true, stateSeq: true }),
   }),
   z.object({
     action: z.literal('submit-score'),
+    playerSession: z.string().min(1).max(64).optional(),
     memberId: uuid,
     score: duelScore,
     opponentScore: duelScore.optional(),

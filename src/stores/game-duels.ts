@@ -9,7 +9,7 @@ import type {
   GameDuelsResponse,
 } from '@shared/contracts'
 import type { GameDuelMode, MultiplayerGameSlug } from '@shared/domain'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import { useLedgerStore } from '@/stores/ledger'
 import { useSessionStore } from '@/stores/session'
 
@@ -253,7 +253,8 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
         active.value = active.value.map((d) => (d.id === duel.id ? duel : d))
       }
       return duel
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) return fetchDuel(duelId)
       return null
     }
   }
@@ -262,6 +263,7 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
     duelId: string,
     payload: {
       score: number
+      playerSession?: string
       opponentScore?: number
       winner?: 'challenger' | 'opponent' | 'draw'
     },
@@ -273,6 +275,7 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
         `/api/game-duels/${encodeURIComponent(duelId)}`,
         {
           action: 'submit-score',
+          playerSession: payload.playerSession,
           memberId: me.id,
           score: Math.max(0, Math.round(payload.score)),
           ...(payload.opponentScore !== undefined
@@ -290,8 +293,12 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
       broadcastSync()
       void refresh(true)
       return duel
-    } catch {
-      return null
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        const current = await fetchDuel(duelId)
+        if (current && current.status !== 'accepted') return current
+      }
+      throw error
     }
   }
 

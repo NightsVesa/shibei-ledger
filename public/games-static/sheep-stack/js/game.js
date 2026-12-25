@@ -106,6 +106,7 @@
   let lastShareCode = '';
   let rivalLive = { score: 0, progress: 0, status: 'ready', finishedScore: null, peerOnline: false, transport: 'connecting' };
   let boardSeq = 0;
+  let startsAt = 0;
 
   let soloBoardState = null;
   let p1State = null;
@@ -670,7 +671,7 @@
     dom.duelClock.textContent = '0s';
     timerId = setInterval(() => {
       if (roundOver) return;
-      elapsedSec += 1;
+      elapsedSec = startsAt ? Math.max(0, Math.floor((Date.now() - startsAt) / 1000)) : elapsedSec + 1;
       dom.seedClock.textContent = `${elapsedSec}s`;
       dom.duelClock.textContent = `${elapsedSec}s`;
     }, 1000);
@@ -864,8 +865,7 @@
       });
 
       syncDuelHud();
-      pushOnlineRaceState(true, 'playing');
-      startClock();
+      roundOver = true;
       return;
     }
 
@@ -951,6 +951,7 @@
     const total = activeBoard ? activeBoard.totalCount : 1;
 
     if (currentMode === 'duel-online' && params.duelId) {
+      elapsedSec = Math.max(0, Math.floor((Date.now() - startsAt) / 1000));
       if (won) audio.playWin();
       else audio.playLose();
       const duelScore = won ? Math.max(100, 1000 - elapsedSec * 5) : cleared;
@@ -960,7 +961,7 @@
       dom.btnModalRevive.classList.add('hidden');
       dom.modalBadge.textContent = '双机镜像竞速完赛';
       dom.modalTitle.textContent = won ? `🐑 ${elapsedSec}s 极速清盘！` : '卡槽爆满啦';
-      dom.modalDesc.textContent = `你的成绩已实时上报，等待 ${params.p2} 完赛后立即公布胜负！`;
+      dom.modalDesc.textContent = `正在提交成绩，请稍候。`;
       renderStats([
         { label: '已消除', value: `${cleared}/${total}` },
         { label: '用时', value: `${elapsedSec}s` },
@@ -1195,6 +1196,17 @@
   if (typeof kit.onHostMessage === 'function') {
     kit.onHostMessage(GAME_ID, (type, payload) => {
       if (currentMode !== 'duel-online') return;
+      if (type === 'duel-start' && !startsAt) {
+        startsAt = payload.startsAt;
+        roundOver = false;
+        startClock();
+        pushOnlineRaceState(true, 'playing');
+        return;
+      }
+      if (type === 'duel-submitted') {
+        dom.modalDesc.textContent = '成绩已提交，等待对方完赛。';
+        return;
+      }
       if (type === 'duel-connection') {
         rivalLive.peerOnline = Boolean(payload.peerOnline);
         if (typeof payload.transport === 'string') rivalLive.transport = payload.transport;

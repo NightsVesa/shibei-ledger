@@ -28,11 +28,14 @@ export interface DuelLiveSessionOptions {
   onRemoteAttack: (attack: GameDuelLiveAttack) => void
   onRtcMessage: (packet: Record<string, unknown>) => void
   onConnectionChange: (info: DuelConnectionInfo) => void
+  onStart?: (startsAt: number) => void
+  onEnded?: (duel: GameDuelDto) => void
   onDuelCompleted: (duel: GameDuelDto) => void
   iceServers?: RTCIceServer[]
 }
 
 export interface DuelLiveSession {
+  readonly playerSession: string
   start: () => void
   stop: () => void
   updateLocalState: (
@@ -121,6 +124,8 @@ function packetToHockeyFrame(
 }
 
 export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLiveSession {
+  const playerSession = makeSessionId()
+  let started = false
   const isHockey = options.gameSlug === 'neon-air-hockey'
   const host = options.role === 'challenger'
   const expectedAttack = options.gameSlug === 'sheep-stack' ? 'fog' : 'garbage'
@@ -344,6 +349,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
   function buildPayload(): GameDuelSideLiveState {
     return {
       ...localState,
+      playerSession,
       stateSeq,
       attackAck,
       ...(outgoing.length ? { attacks: outgoing.slice(0, MAX_ATTACK_HISTORY) } : {}),
@@ -353,12 +359,28 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
     }
   }
 
-  async function processSnapshot(duel: GameDuelDto) {
+  async function processSnapshot(duel: GameDuelDto, sentAt: number) {
     if (stopped || duel.id !== options.duelId || duel.gameSlug !== options.gameSlug) return
     if (duel.status === 'completed') {
       stop()
       options.onDuelCompleted(duel)
       return
+    }
+    if (duel.status !== 'accepted') {
+      stop()
+      options.onEnded?.(duel)
+      return
+    }
+    const own = host ? duel.liveState?.challenger : duel.liveState?.opponent
+    if (own?.playerSession && own.playerSession !== playerSession) {
+      stop()
+      options.onEnded?.(duel)
+      return
+    }
+    if (!started && duel.liveState?.startsAt && duel.serverTime) {
+      started = true
+      const midpoint = (Date.now() + sentAt) / 2
+      options.onStart?.(Math.round(midpoint + duel.liveState.startsAt - duel.serverTime))
     }
     const remote = host ? duel.liveState?.opponent : duel.liveState?.challenger
     if (!remote) return
@@ -390,6 +412,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
     const write = force || dirty || Date.now() - lastWrite >= 3000
     if (write) dirty = false
     try {
+      const sentAt = Date.now()
       const duel = write ? await options.syncState(buildPayload()) : await options.fetchDuel()
       if (!duel) {
         if (write) dirty = true
@@ -397,7 +420,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
       } else {
         failures = 0
         if (write) lastWrite = Date.now()
-        await processSnapshot(duel)
+        await processSnapshot(duel, sentAt)
       }
     } finally {
       inFlight = false
@@ -408,7 +431,7 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
           pendingFlush = false
           void pump(true)
         } else {
-          schedule(transport === 'p2p' ? 2400 : isHockey ? 220 : 520)
+          schedule(!started && options.onStart ? 300 : transport === 'p2p' ? 2400 : isHockey ? 220 : 520)
         }
       }
     }
@@ -476,5 +499,5 @@ export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLive
     if (transport !== 'p2p') dirty = true
   }
 
-  return { start, stop, updateLocalState, sendAttack, sendRtcPacket }
+  return { playerSession, start, stop, updateLocalState, sendAttack, sendRtcPacket }
 }

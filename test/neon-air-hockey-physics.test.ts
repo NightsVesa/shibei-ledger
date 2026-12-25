@@ -167,6 +167,7 @@ function bootAirHockey(online = false) {
   expect(debug).toBeDefined()
 
   receive?.('duel-connection', { peerOnline: true, transport: 'p2p' })
+  receive?.('duel-start', { startsAt: Date.now() })
   const state = debug.getState()
   state.pauseTimer = 0
   return { debug, state, audioStats }

@@ -153,7 +153,7 @@
 
   function onHostMessage(gameId, handler) {
     function listener(event) {
-      if (!event || event.origin !== global.location.origin) return;
+      if (!event || event.source !== global.parent || event.origin !== global.location.origin) return;
       const data = event.data;
       if (!data || data.source !== 'shibei-host' || data.gameId !== gameId) return;
       if (typeof data.type !== 'string') return;

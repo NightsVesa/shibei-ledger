@@ -49,6 +49,16 @@ const BASE_DUEL = {
   updatedAt: new Date('2026-12-24T03:00:00.000Z'),
 }
 
+const RUNNING = {
+  ...BASE_DUEL,
+  status: 'accepted' as const,
+  liveState: {
+    startsAt: Date.now() - 5000,
+    challenger: { playerSession: 'a', stateSeq: 1 },
+    opponent: { playerSession: 'b', stateSeq: 1 },
+  },
+}
+
 async function invoke(
   handler: Handler,
   opts: { method: string; body?: unknown; query?: Record<string, string>; params?: Record<string, string> },
@@ -146,7 +156,7 @@ describe('/api/game-duels 双人记账成员对战接口', () => {
         ],
       }),
     })
-    mockUpdate.mockReturnValueOnce({
+    mockUpdate.mockReturnValue({
       set: () => ({
         where: async () => [],
       }),
@@ -177,7 +187,7 @@ describe('/api/game-duels 双人记账成员对战接口', () => {
 
   test('PATCH /api/game-duels/:id 支持 sync 双机实时状态/信令同步及冰球房主权威结算', async () => {
     const acceptedHockey = {
-      ...BASE_DUEL,
+      ...RUNNING,
       gameSlug: 'neon-air-hockey' as const,
       mode: 'duel-online' as const,
       status: 'accepted' as const,
@@ -228,6 +238,7 @@ describe('/api/game-duels 双人记账成员对战接口', () => {
         action: 'sync',
         memberId: MEMBER_A,
         state: {
+          playerSession: 'a', stateSeq: 2,
           score: 3,
           progress: 42,
           status: 'playing',
@@ -266,7 +277,7 @@ describe('/api/game-duels 双人记账成员对战接口', () => {
       method: 'PATCH',
       params: { id: DUEL_ID },
       body: {
-        action: 'submit-score',
+        action: 'submit-score', playerSession: 'a',
         memberId: MEMBER_A,
         score: 7,
         opponentScore: 4,
@@ -329,7 +340,7 @@ describe('/api/game-duels 双人记账成员对战接口', () => {
 
     // 3. 双方成绩都提交后自动结算胜负
     const acceptedWithP1Score = {
-      ...BASE_DUEL,
+      ...RUNNING,
       status: 'accepted' as const,
       challengerScore: 980,
       opponentScore: null,
@@ -359,7 +370,7 @@ describe('/api/game-duels 双人记账成员对战接口', () => {
     const finishRes = await invoke(itemHandler, {
       method: 'PATCH',
       params: { id: DUEL_ID },
-      body: { action: 'submit-score', memberId: MEMBER_B, score: 1340 },
+      body: { action: 'submit-score', playerSession: 'b', memberId: MEMBER_B, score: 1340 },
     })
     expect(finishRes.status).toBe(200)
     expect(finishRes.body?.duel.status).toBe('completed')
@@ -369,7 +380,7 @@ describe('/api/game-duels 双人记账成员对战接口', () => {
   })
 
   test('对方先写入时重新合并，不接受客户端指定的胜者', async () => {
-    const row = { ...BASE_DUEL, status: 'accepted' }
+    const row = { ...RUNNING }
     const selectRow = (duel: typeof row) => ({ from: () => ({ where: () => ({ limit: async () => [duel] }) }) })
     mockSelect.mockReturnValueOnce(selectRow(row))
       .mockReturnValueOnce(selectRow({ ...row, challengerScore: 100 }))
@@ -381,7 +392,7 @@ describe('/api/game-duels 双人记账成员对战接口', () => {
       }) })
     const result = await invoke(itemHandler, {
       method: 'PATCH', params: { id: DUEL_ID },
-      body: { action: 'submit-score', memberId: MEMBER_B, score: 50, winner: 'opponent' },
+      body: { action: 'submit-score', playerSession: 'b', memberId: MEMBER_B, score: 50, winner: 'opponent' },
     })
     expect(result.body?.duel).toMatchObject({
       challengerScore: 100, opponentScore: 50, winnerMemberId: MEMBER_A, status: 'completed', liveState: null,
@@ -391,12 +402,29 @@ describe('/api/game-duels 双人记账成员对战接口', () => {
   test('拒绝冰球客机交分和未到赛点的结算', async () => {
     for (const memberId of [MEMBER_A, MEMBER_B]) {
       mockSelect.mockReturnValueOnce({ from: () => ({ where: () => ({ limit: async () =>
-        [{ ...BASE_DUEL, gameSlug: 'neon-air-hockey', status: 'accepted' }] }) }) })
+        [{ ...RUNNING, gameSlug: 'neon-air-hockey' }] }) }) })
       const result = await invoke(itemHandler, {
         method: 'PATCH', params: { id: DUEL_ID },
-        body: { action: 'submit-score', memberId, score: memberId === MEMBER_B ? 7 : 6, opponentScore: 4 },
+        body: { action: 'submit-score', playerSession: memberId === MEMBER_A ? 'a' : 'b', memberId, score: memberId === MEMBER_B ? 7 : 6, opponentScore: 4 },
       })
       expect(result.status).toBe(409)
+    }
+    expect(mockUpdate).not.toHaveBeenCalled()
+  })
+
+  test('拦截旧窗口交分，过期对局不再返回信令', async () => {
+    for (const expired of [false, true]) {
+      const row = { ...RUNNING, expiresAt: new Date(Date.now() + (expired ? -1000 : 60000)) }
+      mockSelect.mockReturnValueOnce({ from: () => ({ where: () => ({ limit: async () => [row] }) }) })
+      if (expired) mockSelect.mockReturnValueOnce({ from: async () => [] })
+      const result = await invoke(itemHandler, {
+        method: 'PATCH', params: { id: DUEL_ID },
+        body: expired
+          ? { action: 'sync', memberId: MEMBER_A, state: { playerSession: 'a', stateSeq: 2 } }
+          : { action: 'submit-score', memberId: MEMBER_A, playerSession: 'other', score: 100 },
+      })
+      if (expired) expect(result.body?.duel).toMatchObject({ status: 'expired', liveState: null })
+      else expect(result.status).toBe(409)
     }
     expect(mockUpdate).not.toHaveBeenCalled()
   })

@@ -143,7 +143,8 @@ function liveScoreLabel(duel: GameDuelDto, side: 'challenger' | 'opponent'): str
   const finalScore = side === 'challenger' ? duel.challengerScore : duel.opponentScore
   if (finalScore !== null) return `${finalScore}分`
   const live = side === 'challenger' ? duel.liveState?.challenger : duel.liveState?.opponent
-  if (live && live.score > 0) return `${live.score}分`
+  const score = duel.liveScores?.[side] ?? (side === 'opponent' ? duel.liveState?.challenger?.hockey?.p2Score : undefined) ?? live?.score
+  if (score != null) return `${score}分`
   return '激战中'
 }
 

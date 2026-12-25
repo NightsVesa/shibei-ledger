@@ -78,6 +78,7 @@ export const duelLiveBoardSchema = z.object({
 })
 
 export const gameDuelLiveSideSchema = z.object({
+  playerSession: z.string().min(1).max(64).optional(),
   stateSeq: z.number().int().nonnegative().optional(),
   attackAck: z.number().int().min(0).max(1_000_000).optional(),
   score: duelScore.default(0),

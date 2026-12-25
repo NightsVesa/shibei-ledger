@@ -96,6 +96,7 @@
   let lastLiveSyncAt = 0;
   let lastDangerSent = false;
   let boardSeq = 0;
+  let startsAt = 0;
   let remoteMirror = null;
 
   const keyState = {
@@ -1391,7 +1392,7 @@
       });
 
       syncOnlineDuelHud(0);
-      pushOnlineLiveState(0, true, 'playing');
+      roundOver = true;
       return;
     }
 
@@ -1518,7 +1519,7 @@
       const rivalScore = rivalLive.finishedScore !== null ? rivalLive.finishedScore : rivalLive.score;
       dom.modalBadge.textContent = '双机实时对战完赛';
       dom.modalTitle.textContent = `🍉 本局得分 ${score}`;
-      dom.modalDesc.textContent = `${reason} 你的成绩已实时上报，等待 ${params.p2} 完赛后立即公布胜负！`;
+      dom.modalDesc.textContent = `${reason} 正在提交成绩，请稍候。`;
       renderStats([
         { label: `${params.p1} 得分`, value: String(score) },
         { label: `${params.p2} 实时分`, value: String(rivalScore) },
@@ -1663,7 +1664,7 @@
     if (currentMode === 'duel-online') {
       if (!roundOver) {
         const previous = Math.ceil(roundTimeLeft);
-        roundTimeLeft = Math.max(0, roundTimeLeft - dt);
+        roundTimeLeft = Math.max(0, DUEL_DURATION - (Date.now() - startsAt) / 1000);
         if (previous !== Math.ceil(roundTimeLeft)) {
           dom.duelTimer.textContent = `${Math.ceil(roundTimeLeft)}s`;
         }
@@ -1810,6 +1811,17 @@
   if (typeof kit.onHostMessage === 'function') {
     kit.onHostMessage(GAME_ID, (type, payload) => {
       if (currentMode !== 'duel-online') return;
+      if (type === 'duel-start' && !startsAt) {
+        startsAt = payload.startsAt;
+        roundOver = false;
+        requestTick();
+        pushOnlineLiveState(0, true, 'playing');
+        return;
+      }
+      if (type === 'duel-submitted') {
+        dom.modalDesc.textContent = '成绩已提交，等待对方完赛。';
+        return;
+      }
       if (type === 'duel-connection') {
         rivalLive.peerOnline = Boolean(payload.peerOnline);
         if (typeof payload.transport === 'string') rivalLive.transport = payload.transport;

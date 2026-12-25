@@ -660,6 +660,7 @@ export interface GameDuelLiveBoardSnapshot {
 export type GameDuelSideStatus = 'ready' | 'playing' | 'danger' | 'finished' | 'overflow'
 
 export interface GameDuelSideLiveState {
+  playerSession?: string
   stateSeq?: number
   attackAck?: number
   score: number
@@ -675,11 +676,14 @@ export interface GameDuelSideLiveState {
 }
 
 export interface GameDuelLiveState {
+  startsAt?: number
   challenger: GameDuelSideLiveState | null
   opponent: GameDuelSideLiveState | null
 }
 
 export interface GameDuelDto {
+  serverTime?: number
+  liveScores?: { challenger: number | null; opponent: number | null }
   id: string
   gameSlug: MultiplayerGameSlug
   mode: GameDuelMode

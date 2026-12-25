@@ -1,5 +1,5 @@
 /** 双人小游戏对战查询、成员校验与胜负判定辅助模块。 */
-import { desc, eq, inArray, isNull } from 'drizzle-orm'
+import { desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm'
 import { gameDuels, members, type GameDuel } from '../../db/schema.ts'
 import type { GameDuelDto, GameDuelsResponse } from '../../shared/contracts.ts'
 import { db } from './db.ts'
@@ -12,7 +12,8 @@ export function generateDuelSeed(): number {
 }
 
 export function effectiveDuelStatus(row: GameDuel, now: Date): GameDuel['status'] {
-  if (row.status === 'pending' && row.expiresAt.getTime() <= now.getTime()) {
+  if ((row.status === 'pending' || (row.mode === 'duel-online' && row.status === 'accepted')) &&
+      row.expiresAt.getTime() <= now.getTime()) {
     return 'expired'
   }
   return row.status
@@ -39,7 +40,8 @@ export function mapGameDuelDto(
     winnerMemberId: row.winnerMemberId,
     winnerName: row.winnerMemberId ? (memberNames.get(row.winnerMemberId) ?? null) : null,
     isDraw: row.isDraw,
-    liveState: row.liveState ?? null,
+    serverTime: now.getTime(),
+    liveState: status === 'accepted' ? row.liveState ?? null : null,
     expiresAt: row.expiresAt.toISOString(),
     acceptedAt: row.acceptedAt ? row.acceptedAt.toISOString() : null,
     completedAt: row.completedAt ? row.completedAt.toISOString() : null,
@@ -92,7 +94,17 @@ export async function loadGameDuelsResponse(memberId?: string): Promise<GameDuel
       .from(members)
       .where(isNull(members.archivedAt)),
     db()
-      .select()
+      .select({
+        ...getTableColumns(gameDuels),
+        // 大厅仅需要比分，不向轮询列表和战绩发送 SDP、ICE 或棋盘。
+        liveState: sql<GameDuel['liveState']>`null::jsonb`,
+        liveScores: sql<GameDuelDto['liveScores']>`case when ${gameDuels.status} = 'accepted' then
+          jsonb_build_object(
+            'challenger', ${gameDuels.liveState} #> '{challenger,score}',
+            'opponent', coalesce(${gameDuels.liveState} #> '{challenger,hockey,p2Score}',
+              ${gameDuels.liveState} #> '{opponent,score}')
+          ) end`,
+      })
       .from(gameDuels)
       .orderBy(desc(gameDuels.createdAt))
       .limit(50),
@@ -100,7 +112,10 @@ export async function loadGameDuelsResponse(memberId?: string): Promise<GameDuel
 
   const allMemberNames = new Map(memberRows.map((m) => [m.id, m.name]))
   const now = new Date()
-  const mapped = duelRows.map((row) => mapGameDuelDto(row, allMemberNames, now))
+  const mapped = duelRows.map((row) => ({
+    ...mapGameDuelDto(row, allMemberNames, now),
+    ...(row.liveScores ? { liveScores: row.liveScores } : {}),
+  }))
 
   const incoming = memberId
     ? mapped.filter((d) => d.status === 'pending' && d.opponentMemberId === memberId)

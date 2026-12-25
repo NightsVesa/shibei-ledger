@@ -140,9 +140,13 @@ function createInMemoryDuelBackend() {
           } else if (body.action === 'sync' && duel.status === 'accepted') {
             const side = body.memberId === duel.challengerMemberId ? 'challenger' : 'opponent'
             const prev = duel.liveState ?? { challenger: null, opponent: null }
+            duel.serverTime = Date.now()
             duel.liveState = {
               ...prev,
               [side]: { ...body.state, updatedAt: Date.now() },
+            }
+            if (duel.liveState.challenger && duel.liveState.opponent) {
+              duel.liveState.startsAt ??= Date.now() + 600
             }
           } else if (body.action === 'submit-score' && duel.status === 'accepted') {
             const isChallenger = body.memberId === duel.challengerMemberId
@@ -269,6 +273,8 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
     await expect(frameB.locator('#online-status-pill')).toHaveText('⚡ 实时直连', { timeout: 10000 })
     console.info('[two-phone-test] 霓虹冰球双机 WebRTC P2P 实时直连成功！')
 
+    await expect(phoneA.page.locator('iframe')).not.toHaveAttribute('inert', '')
+    await expect(phoneB.page.locator('iframe')).not.toHaveAttribute('inert', '')
     // 手机 B 在自己屏幕下方拖动球拍，验证不报错且实时通过 P2P 通道发送
     const canvasB = frameB.locator('#rink-canvas')
     const boxB = await canvasB.boundingBox()
@@ -318,6 +324,8 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
     await expect(fruitFrameA.locator('#p2-waiting')).toBeHidden({ timeout: 10000 })
     await expect(fruitFrameB.locator('#p2-waiting')).toBeHidden({ timeout: 10000 })
 
+    await expect(phoneA.page.locator('iframe')).not.toHaveAttribute('inert', '')
+    await expect(phoneB.page.locator('iframe')).not.toHaveAttribute('inert', '')
     // 手机 A 与手机 B 各自在自己屏幕下方投放水果，验证双方分屏上方实时同步对方分数与果罐画面
     const fruitCanvasA = fruitFrameA.locator('#p1-canvas')
     const fruitCanvasB = fruitFrameB.locator('#p1-canvas')
@@ -367,6 +375,8 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
     await expect(sheepFrameA.locator('#p2-panel')).not.toHaveClass(/face-flip/)
     await expect(sheepFrameB.locator('#p2-panel')).not.toHaveClass(/face-flip/)
 
+    await expect(phoneA.page.locator('iframe')).not.toHaveAttribute('inert', '')
+    await expect(phoneB.page.locator('iframe')).not.toHaveAttribute('inert', '')
     // 确认两台手机下方开局亮面牌堆完全镜像一致
     const openLabelsA = await sheepFrameA.locator('#p1-board .card-tile:not(.blocked):not(.hidden)').evaluateAll((els) =>
       els.map((el) => el.getAttribute('aria-label')),

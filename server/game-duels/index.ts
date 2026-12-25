@@ -1,5 +1,5 @@
 /** 双人小游戏对战邀请列表与发起挑战接口。 */
-import { and, eq } from 'drizzle-orm'
+import { and, eq, lt } from 'drizzle-orm'
 import { gameDuels } from '../../db/schema.ts'
 import { db } from '../_lib/db.ts'
 import {
@@ -34,6 +34,10 @@ export default route({
     const seed = input.seed ?? generateDuelSeed()
     const now = new Date()
     const expiresAt = new Date(now.getTime() + DUEL_INVITE_TTL_MS)
+
+    // 两端都被系统杀掉时没有退出请求，下一次发起邀请时回收已过期的信令。
+    await db().update(gameDuels).set({ status: 'expired', liveState: null, updatedAt: now })
+      .where(and(eq(gameDuels.mode, 'duel-online'), eq(gameDuels.status, 'accepted'), lt(gameDuels.expiresAt, now)))
 
     // 取消同一发起人对该对手的旧待应战邀请，保持提醒清爽不堆叠。
     await db()

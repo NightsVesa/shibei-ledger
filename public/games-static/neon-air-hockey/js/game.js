@@ -77,6 +77,7 @@
   let netTransport = 'connecting'; // 'connecting' | 'p2p' | 'relay'
   let peerOnline = false;
   let waitingForPeer = isOnlineDuel;
+  let started = false;
   let lastNetSendAt = 0;
   let lastRemotePuckHit = 'none';
   let remotePuckTarget = null;
@@ -386,7 +387,7 @@
   }
 
   function activatePeerStart() {
-    if (!waitingForPeer) return;
+    if (!started || !peerOnline || !waitingForPeer) return;
     waitingForPeer = false;
     pauseTimer = 0.85;
     audio.playCountdown(true);
@@ -502,7 +503,7 @@
         ? (winner === 'p1' ? '🏆 你赢得了胜利！' : `🏆 ${winnerName} 获胜！`)
         : `🏆 ${winnerName} 获胜！`;
     dom.modalDesc.textContent = isOnlineDuel
-      ? `${params.p1} ${p1Score} : ${p2Score} ${params.p2}，战绩已同步至双人账簿！`
+      ? `${params.p1} ${p1Score} : ${p2Score} ${params.p2}，等待服务器确认。`
       : winner === 'p1'
         ? `击败 ${p2Name}！当前 AI 连胜 ${aiWinStreak} 场（最高 ${bestAiWins} 连胜）。`
         : 'AI 险胜一筹，调整手感立刻复仇！';
@@ -1407,11 +1408,20 @@
   // ===== Two-Phone Host Shell Messages =====
   if (isOnlineDuel && typeof kit.onHostMessage === 'function') {
     kit.onHostMessage(GAME_ID, (type, payload) => {
+      if (type === 'duel-start') {
+        started = true;
+        activatePeerStart();
+        return;
+      }
       if (type === 'duel-connection') {
         netTransport = payload.transport || netTransport;
         const wasOnline = peerOnline;
         peerOnline = Boolean(payload.peerOnline);
         syncTopBarUI();
+        if (!peerOnline && wasOnline && !matchOver) {
+          waitingForPeer = true;
+          showBanner('等待对手重新连接…');
+        }
         if (peerOnline && !wasOnline) {
           activatePeerStart();
         }
@@ -1520,12 +1530,13 @@
         return;
       }
 
-      if (type === 'duel-resolved' && !matchOver) {
+      if (type === 'duel-resolved') {
         p1Score = typeof payload.myScore === 'number' ? payload.myScore : p1Score;
         p2Score = typeof payload.rivalScore === 'number' ? payload.rivalScore : p2Score;
         rinkDirty = true;
         syncTopBarUI();
-        finishMatch(payload.outcome === 'win' ? 'p1' : 'p2', true);
+        if (!matchOver) finishMatch(payload.outcome === 'win' ? 'p1' : 'p2', true);
+        dom.modalDesc.textContent = `${params.p1} ${p1Score} : ${p2Score} ${params.p2}，战绩已同步至双人账簿！`;
       }
     });
   }

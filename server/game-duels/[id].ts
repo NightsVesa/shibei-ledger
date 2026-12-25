@@ -42,7 +42,9 @@ export default route({
     const currentStatus = effectiveDuelStatus(existing, now)
 
     const pending = and(eq(gameDuels.id, id), eq(gameDuels.status, 'pending'), gt(gameDuels.expiresAt, now))
-    const accepted = and(eq(gameDuels.id, id), eq(gameDuels.status, 'accepted'))
+    const online = existing.mode === 'duel-online'
+    const accepted = and(eq(gameDuels.id, id), eq(gameDuels.status, 'accepted'),
+      online ? gt(gameDuels.expiresAt, now) : undefined)
     const conflict = () => new ApiError(409, '对战状态已变化，请刷新后重试', 'invalid_duel_transition')
 
     if (input.action === 'accept') {
@@ -55,7 +57,10 @@ export default route({
 
       const [updated] = await db()
         .update(gameDuels)
-        .set({ status: 'accepted', acceptedAt: now, updatedAt: now })
+        .set({
+          status: 'accepted', acceptedAt: now, updatedAt: now,
+          ...(online ? { expiresAt: new Date(now.getTime() + 90_000) } : {}),
+        })
         .where(pending)
         .returning()
       if (!updated) throw conflict()
@@ -86,7 +91,8 @@ export default route({
     }
 
     if (input.action === 'cancel') {
-      if (existing.challengerMemberId !== input.memberId) {
+      if (existing.challengerMemberId !== input.memberId &&
+          !(online && currentStatus === 'accepted' && existing.opponentMemberId === input.memberId)) {
         throw new ApiError(403, '只有发起挑战的成员可以取消', 'invalid_duel_transition')
       }
       if (currentStatus !== 'pending' && currentStatus !== 'accepted') {
@@ -111,7 +117,7 @@ export default route({
       if (!isChallenger && !isOpponent) {
         throw new ApiError(403, '只有参战成员可以同步对局状态', 'invalid_duel_transition')
       }
-      if (currentStatus === 'completed') {
+      if (currentStatus === 'completed' || currentStatus === 'cancelled' || currentStatus === 'expired') {
         const names = await loadMemberNameMap()
         json(res, 200, { duel: mapGameDuelDto(existing, names, now) })
         return
@@ -121,20 +127,44 @@ export default route({
       }
 
       const sideKey = isChallenger ? 'challenger' : 'opponent'
+      const slug = existing.gameSlug
+      if (!online || (input.state.board && input.state.board.kind !== slug) ||
+          (input.state.hockey && slug !== 'neon-air-hockey') ||
+          input.state.attacks?.some(a => slug === 'neon-air-hockey' ||
+            a.kind !== (slug === 'fruit-merge' ? 'garbage' : 'fog'))) {
+        throw new ApiError(400, '对战状态与游戏不匹配', 'invalid_input')
+      }
       const sidePayload: GameDuelSideLiveState = {
         ...input.state,
         updatedAt: now.getTime(),
       }
       const sideJson = JSON.stringify(sidePayload)
 
-      // 仅原子更新调用方自己的一侧 JSONB 键，避免两台手机并发写互相覆盖。
+      const other = isChallenger ? 'opponent' : 'challenger'
+      const otherScore = isChallenger ? gameDuels.opponentScore : gameDuels.challengerScore
+      const live = gameDuels.liveState
+      const mine = sql`${live} -> ${sideKey}::text`
+      const peer = sql`${live} -> ${other}::text`
+      // 在行锁下使用最新对端状态，第二个就绪者设置一次开局时间。
+      const base = sql`case when jsonb_typeof(${live}) = 'object' then ${live}
+        else '{"challenger":null,"opponent":null}'::jsonb end`
       const [updated] = await db()
         .update(gameDuels)
         .set({
-          liveState: sql`jsonb_set(coalesce(${gameDuels.liveState}, '{"challenger":null,"opponent":null}'::jsonb), ${`{${sideKey}}`}::text[], ${sideJson}::jsonb, true)`,
+          liveState: sql`jsonb_set(${base}, array[${sideKey}::text], ${sideJson}::jsonb, true)
+            || case when ${peer} ->> 'playerSession' is not null and ${live} ->> 'startsAt' is null
+              then jsonb_build_object('startsAt', ${now.getTime() + 1800}::bigint) else '{}'::jsonb end`,
+          // 仅双方都还在线时续期。已交分的玩家可离开，不再要求其心跳。
+          expiresAt: sql`case when ${peer} ->> 'playerSession' is null then ${gameDuels.expiresAt}
+            when ${otherScore} is not null then now() + interval '45 seconds'
+            else to_timestamp((${peer} ->> 'updatedAt')::double precision / 1000) + interval '45 seconds' end`,
           updatedAt: now,
         })
-        .where(accepted)
+        .where(and(accepted, sql`(
+          ${mine} ->> 'playerSession' is null or (
+            ${mine} ->> 'playerSession' = ${input.state.playerSession}
+            and (${mine} ->> 'stateSeq')::bigint <= ${input.state.stateSeq}
+          ))`))
         .returning()
       if (!updated) throw conflict()
 
@@ -160,7 +190,12 @@ export default route({
       score === null ? isNull(column) : eq(column, score)
     for (let attempt = 0; ; attempt++) {
       if (existing.status === 'completed') break
-      if (existing.status !== 'accepted') throw conflict()
+      if (effectiveDuelStatus(existing, now) !== 'accepted') throw conflict()
+      const live = existing.liveState
+      if (online && (!live?.startsAt || live.startsAt > now.getTime() ||
+          !input.playerSession || live[isChallenger ? 'challenger' : 'opponent']?.playerSession !== input.playerSession)) {
+        throw conflict()
+      }
       const mine = isChallenger ? existing.challengerScore : existing.opponentScore
       if (mine !== null) {
         if (mine === input.score) break

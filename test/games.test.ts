@@ -279,6 +279,7 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     expect(wrapper.find('[role="status"]').exists()).toBe(true)
     window.dispatchEvent(new MessageEvent('message', {
       origin: window.location.origin,
+      source: (wrapper.get('iframe').element as HTMLIFrameElement).contentWindow,
       data: { source: 'shibei-minigame', gameId: 'ebike-parking-jam', type: 'ready' },
     }))
     await flushPromises()
@@ -301,6 +302,7 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     expect(wrapper.find('iframe').exists()).toBe(true)
     window.dispatchEvent(new MessageEvent('message', {
       origin: window.location.origin,
+      source: (wrapper.get('iframe').element as HTMLIFrameElement).contentWindow,
       data: { source: 'shibei-minigame', gameId: 'ebike-parking-jam', type: 'error' },
     }))
     await flushPromises()
@@ -386,6 +388,7 @@ describe('小游戏大厅、游玩壳层与设置入口', () => {
     window.dispatchEvent(
       new MessageEvent('message', {
         origin: window.location.origin,
+        source: (iframe.element as HTMLIFrameElement).contentWindow,
         data: {
           source: 'shibei-minigame',
           gameId: 'fruit-merge',
