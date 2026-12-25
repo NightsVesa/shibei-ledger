@@ -1,5 +1,6 @@
 /** 双人小游戏对战查询、成员校验与胜负判定辅助模块。 */
 import { desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { gameDuels, members, type GameDuel } from '../../db/schema.ts'
 import type { GameDuelDto, GameDuelsResponse } from '../../shared/contracts.ts'
 import { db } from './db.ts'
@@ -49,13 +50,6 @@ export function mapGameDuelDto(
   }
 }
 
-export async function loadMemberNameMap(): Promise<Map<string, string>> {
-  const rows = await db()
-    .select({ id: members.id, name: members.name })
-    .from(members)
-  return new Map(rows.map((row) => [row.id, row.name]))
-}
-
 export async function assertDistinctActiveMembers(
   challengerMemberId: string,
   opponentMemberId: string,
@@ -76,15 +70,28 @@ export async function assertDistinctActiveMembers(
   return map
 }
 
-export async function loadGameDuelById(id: string): Promise<GameDuelDto | null> {
+export async function loadGameDuelById(id: string, includeLiveState: boolean) {
+  const challenger = alias(members, 'challenger')
+  const opponent = alias(members, 'opponent')
   const [row] = await db()
-    .select()
+    .select({
+      ...getTableColumns(gameDuels),
+      // 高频 sync 只需确认参与者、状态和游戏，最新快照由 UPDATE RETURNING 返回。
+      liveState: includeLiveState ? gameDuels.liveState : sql<GameDuel['liveState']>`null::jsonb`,
+      challengerName: challenger.name,
+      opponentName: opponent.name,
+    })
     .from(gameDuels)
+    .innerJoin(challenger, eq(challenger.id, gameDuels.challengerMemberId))
+    .innerJoin(opponent, eq(opponent.id, gameDuels.opponentMemberId))
     .where(eq(gameDuels.id, id))
     .limit(1)
   if (!row) return null
-  const memberNames = await loadMemberNameMap()
-  return mapGameDuelDto(row, memberNames)
+  const names = new Map([
+    [row.challengerMemberId, row.challengerName],
+    [row.opponentMemberId, row.opponentName],
+  ])
+  return { row, names }
 }
 
 export async function loadGameDuelsResponse(memberId?: string): Promise<GameDuelsResponse> {

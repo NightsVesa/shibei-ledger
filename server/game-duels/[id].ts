@@ -6,7 +6,6 @@ import { db } from '../_lib/db.ts'
 import {
   effectiveDuelStatus,
   loadGameDuelById,
-  loadMemberNameMap,
   mapGameDuelDto,
   resolveWinner,
 } from '../_lib/game-duels.ts'
@@ -16,28 +15,24 @@ import { gameDuelActionSchema, pathId } from '../_lib/validators.ts'
 export default route({
   GET: async (req, res) => {
     const id = pathId(req)
-    const duel = await loadGameDuelById(id)
-    if (!duel) {
+    const result = await loadGameDuelById(id, true)
+    if (!result) {
       throw new ApiError(404, '对战邀请不存在', 'duel_not_found')
     }
-    json(res, 200, { duel })
+    json(res, 200, { duel: mapGameDuelDto(result.row, result.names) })
   },
 
   PATCH: async (req, res) => {
     const id = pathId(req)
     const input = parseBody(req, gameDuelActionSchema)
 
-    const loadRow = () => db()
-      .select()
-      .from(gameDuels)
-      .where(eq(gameDuels.id, id))
-      .limit(1)
-
-    let [existing] = await loadRow()
-    if (!existing) {
+    const result = await loadGameDuelById(id, input.action === 'submit-score')
+    if (!result) {
       throw new ApiError(404, '对战邀请不存在', 'duel_not_found')
     }
 
+    const { names } = result
+    let existing: typeof gameDuels.$inferSelect = result.row
     const now = new Date()
     const currentStatus = effectiveDuelStatus(existing, now)
 
@@ -65,7 +60,6 @@ export default route({
         .returning()
       if (!updated) throw conflict()
 
-      const names = await loadMemberNameMap()
       json(res, 200, { duel: mapGameDuelDto(updated, names, now) })
       return
     }
@@ -85,7 +79,6 @@ export default route({
         .returning()
       if (!updated) throw conflict()
 
-      const names = await loadMemberNameMap()
       json(res, 200, { duel: mapGameDuelDto(updated, names, now) })
       return
     }
@@ -106,7 +99,6 @@ export default route({
         .returning()
       if (!updated) throw conflict()
 
-      const names = await loadMemberNameMap()
       json(res, 200, { duel: mapGameDuelDto(updated, names, now) })
       return
     }
@@ -118,7 +110,6 @@ export default route({
         throw new ApiError(403, '只有参战成员可以同步对局状态', 'invalid_duel_transition')
       }
       if (currentStatus === 'completed' || currentStatus === 'cancelled' || currentStatus === 'expired') {
-        const names = await loadMemberNameMap()
         json(res, 200, { duel: mapGameDuelDto(existing, names, now) })
         return
       }
@@ -168,7 +159,6 @@ export default route({
         .returning()
       if (!updated) throw conflict()
 
-      const names = await loadMemberNameMap()
       json(res, 200, { duel: mapGameDuelDto(updated, names, now) })
       return
     }
@@ -224,11 +214,10 @@ export default route({
         existing = updated
         break
       }
-      const [latest] = await loadRow()
+      const latest = await loadGameDuelById(id, true)
       if (!latest) throw conflict()
-      existing = latest
+      existing = latest.row
     }
-    const names = await loadMemberNameMap()
     json(res, 200, { duel: mapGameDuelDto(existing, names, now) })
   },
 })
