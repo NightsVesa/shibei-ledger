@@ -20,7 +20,7 @@ export const GAME_ASSET_MANIFEST: Readonly<Record<string, readonly string[]>> = 
     '/games-static/_shared/arcade-kit.js?v=2',
     '/games-static/neon-air-hockey/index.html',
     '/games-static/neon-air-hockey/css/style.css?v=3',
-    '/games-static/neon-air-hockey/js/game.js?v=5',
+    '/games-static/neon-air-hockey/js/game.js?v=6',
   ],
   'ebike-parking-jam': [
     '/games-static/ebike-parking-jam/index.html',

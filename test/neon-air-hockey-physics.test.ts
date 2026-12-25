@@ -84,7 +84,7 @@ function createNoopCtx() {
   }
 }
 
-function bootAirHockey() {
+function bootAirHockey(online = false) {
   const html = readFileSync(
     path.resolve(process.cwd(), 'public/games-static/neon-air-hockey/index.html'),
     'utf8',
@@ -155,10 +155,18 @@ function bootAirHockey() {
     }
   }
 
+  let receive: ((type: string, data: object) => void) | undefined
+  if (online) {
+    Object.assign(kit, {
+      parseParams: () => ({ mode: 'duel-online', duelId: 'test', role: 'challenger' }),
+      onHostMessage: (_id: string, handler: typeof receive) => { receive = handler },
+    })
+  }
   vm.runInThisContext(gameSrc, { filename: 'neon-air-hockey/js/game.js' })
   const debug = win.__NEON_AIR_HOCKEY_DEBUG__ as HockeyDebugHandle
   expect(debug).toBeDefined()
 
+  receive?.('duel-connection', { peerOnline: true, transport: 'p2p' })
   const state = debug.getState()
   state.pauseTimer = 0
   return { debug, state, audioStats }
@@ -295,6 +303,23 @@ describe('霓虹冰球角落与碰撞防卡死回归', () => {
     const d2 = Math.hypot(state.puck.x - state.p2.x, state.puck.y - state.p2.y)
     expect(d1).toBeGreaterThanOrEqual(state.p1.r + state.PUCK_R - 0.5)
     expect(d2).toBeGreaterThanOrEqual(state.p2.r + state.PUCK_R - 0.5)
+  })
+
+  test('联机房主双方沿中线同时压拍时冰球侧向脱困', () => {
+    const { debug, state } = bootAirHockey(true)
+    state.p1.ty = state.H / 2 + state.p1.r + 3
+    state.p2.ty = state.H / 2 - state.p2.r - 3
+    let maxOffset = 0
+    let pinned = 0
+    for (let i = 0; i < 600; i++) {
+      debug.step(1 / 60)
+      maxOffset = Math.max(maxOffset, Math.abs(state.puck.x - state.W / 2))
+      const touching = [state.p1, state.p2].some(m =>
+        Math.hypot(state.puck.x - m.x, state.puck.y - m.y) < m.r + state.PUCK_R - 1)
+      pinned = touching ? pinned + 1 : 0
+      expect(pinned).toBeLessThan(4)
+    }
+    expect(maxOffset).toBeGreaterThan(60)
   })
 
   test('reflectBetween 在极端大值、无穷大、NaN 或窄场宽下 O(1) 返回且不死循环', () => {

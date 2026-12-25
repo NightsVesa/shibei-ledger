@@ -1103,9 +1103,11 @@
         }
       }
 
-      collideMallet(p1, 'p1', p2, p1GoalHalf, p2GoalHalf);
-      collideMallet(p2, 'p2', p1, p1GoalHalf, p2GoalHalf);
-      resolveDualMalletPinch();
+      // 顺序分离会抹掉第二只球拍的接触信息，先处理同时夹球。
+      if (!resolveDualMalletPinch()) {
+        collideMallet(p1, 'p1', p2, p1GoalHalf, p2GoalHalf);
+        collideMallet(p2, 'p2', p1, p1GoalHalf, p2GoalHalf);
+      }
 
       if (
         !Number.isFinite(puck.x) ||
