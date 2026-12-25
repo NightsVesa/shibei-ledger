@@ -56,7 +56,9 @@ const inviteGame = computed(() =>
 
 const inviteModeLabel = computed(() => {
   if (!candidateInvite.value) return ''
-  return candidateInvite.value.mode === 'duel-local' ? '同屏面对面双人对战' : '跨设备同种子双人 PK'
+  if (candidateInvite.value.mode === 'duel-online') return '双机实时联机对战'
+  if (candidateInvite.value.mode === 'duel-seed') return '跨设备同种子双人 PK'
+  return '双人对战'
 })
 
 function playInviteChime(): void {
@@ -238,7 +240,7 @@ onBeforeUnmount(() => {
           </div>
 
           <p class="pt-3 text-[0.75rem] leading-relaxed text-ink-soft">
-            点击应战后将直接进入游戏开局，双方同步计分并记入双人账簿游乐战绩榜。
+            点击应战后将在各自手机直接开局，双方实时同步对战并记入双人账簿游乐战绩榜。
           </p>
 
           <div class="mt-4 grid grid-cols-1 gap-2">

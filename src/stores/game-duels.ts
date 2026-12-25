@@ -5,6 +5,7 @@ import type {
   GameDuelDto,
   GameDuelResponse,
   GameDuelScoreboardItemDto,
+  GameDuelSideLiveState,
   GameDuelsResponse,
 } from '@shared/contracts'
 import type { GameDuelMode, MultiplayerGameSlug } from '@shared/domain'
@@ -230,6 +231,33 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
     }
   }
 
+  async function syncLiveState(
+    duelId: string,
+    state: GameDuelSideLiveState,
+  ): Promise<GameDuelDto | null> {
+    const me = currentMember.value
+    if (!me) return null
+    try {
+      const { duel } = await api.patch<GameDuelResponse>(
+        `/api/game-duels/${encodeURIComponent(duelId)}`,
+        {
+          action: 'sync',
+          memberId: me.id,
+          state,
+        },
+      )
+      if (duel.status === 'completed') {
+        active.value = active.value.filter((d) => d.id !== duel.id)
+        history.value = [duel, ...history.value.filter((d) => d.id !== duel.id)].slice(0, 20)
+      } else {
+        active.value = active.value.map((d) => (d.id === duel.id ? duel : d))
+      }
+      return duel
+    } catch {
+      return null
+    }
+  }
+
   async function submitScore(
     duelId: string,
     payload: {
@@ -349,6 +377,7 @@ export const useGameDuelsStore = defineStore('game-duels', () => {
     cancelChallenge,
     findCachedDuel,
     fetchDuel,
+    syncLiveState,
     submitScore,
     consumeReadyToLaunch,
     startPolling,

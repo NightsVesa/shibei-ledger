@@ -22,7 +22,7 @@ export interface DuelMatchRecord {
   readonly id: string
   readonly gameId: string
   readonly gameTitle: string
-  readonly mode: 'duel-local' | 'duel-seed'
+  readonly mode: 'duel-local' | 'duel-seed' | 'duel-online'
   readonly p1Name: string
   readonly p2Name: string
   readonly p1Score: number
@@ -99,7 +99,7 @@ export function loadDuelHistory(): DuelMatchRecord[] {
         typeof rec.id === 'string' &&
         typeof rec.gameId === 'string' &&
         typeof rec.gameTitle === 'string' &&
-        (rec.mode === 'duel-local' || rec.mode === 'duel-seed') &&
+        (rec.mode === 'duel-local' || rec.mode === 'duel-seed' || rec.mode === 'duel-online') &&
         typeof rec.p1Name === 'string' &&
         typeof rec.p2Name === 'string' &&
         typeof rec.p1Score === 'number' &&

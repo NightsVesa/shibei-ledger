@@ -131,8 +131,20 @@ function handleSwitchDeviceMember(memberId: string): void {
   void duels.refresh(true)
 }
 
-function defaultDuelModeFor(game: MinigameConfig): GameDuelMode {
-  return game.modes.includes('duel-seed') ? 'duel-seed' : 'duel-local'
+function defaultDuelModeFor(_game: MinigameConfig): GameDuelMode {
+  return 'duel-online'
+}
+
+function handleRequireDualMember(game: MinigameConfig): void {
+  toast.info(`《${game.title}》双机实时联机需要双人账簿：请先在两台手机登录同一账簿并分别选择「我是谁」。`)
+}
+
+function liveScoreLabel(duel: GameDuelDto, side: 'challenger' | 'opponent'): string {
+  const finalScore = side === 'challenger' ? duel.challengerScore : duel.opponentScore
+  if (finalScore !== null) return `${finalScore}分`
+  const live = side === 'challenger' ? duel.liveState?.challenger : duel.liveState?.opponent
+  if (live && live.score > 0) return `${live.score}分`
+  return '激战中'
 }
 
 async function handleSendChallenge(game: MinigameConfig): Promise<void> {
@@ -281,7 +293,7 @@ onMounted(() => {
           <span class="arcade-stamp" aria-hidden="true"><Gamepad2 :size="31" /></span>
           <div class="flex-1">
             <h1 class="text-[1.5rem] leading-tight font-bold tracking-wide text-ink">拾贝游乐厅</h1>
-            <p class="mt-1 text-xs text-ink-soft">{{ availableCount }} 款游戏 · {{ multiplayerCount }} 款可双人玩</p>
+            <p class="mt-1 text-xs text-ink-soft">{{ availableCount }} 款游戏 · {{ multiplayerCount }} 款支持双机对战</p>
           </div>
           <span class="ticket-code" aria-hidden="true"></span>
         </div>
@@ -403,7 +415,7 @@ onMounted(() => {
                     <Clock :size="13" class="shrink-0" aria-hidden="true" />
                     <span class="truncate">等待 {{ wait.opponentName }} 应战《{{ gameTitleOf(wait.gameSlug) }}》…</span>
                   </p>
-                  <p class="machine mt-0.5">对方屏幕已弹出战书提醒，应战后双方将自动开局</p>
+                  <p class="machine mt-0.5">对方手机已弹出战书提醒，应战后双方将在各自手机自动开局</p>
                 </div>
                 <button
                   type="button"
@@ -428,8 +440,8 @@ onMounted(() => {
                     进行中：《{{ gameTitleOf(ongoing.gameSlug) }}》
                   </p>
                   <p class="machine mt-0.5">
-                    {{ ongoing.challengerName }}({{ ongoing.challengerScore ?? '激战中' }}) VS
-                    {{ ongoing.opponentName }}({{ ongoing.opponentScore ?? '激战中' }})
+                    {{ ongoing.challengerName }}({{ liveScoreLabel(ongoing, 'challenger') }}) VS
+                    {{ ongoing.opponentName }}({{ liveScoreLabel(ongoing, 'opponent') }})
                   </p>
                 </div>
                 <Button type="button" size="sm" @click="handleEnterActiveDuel(ongoing)">
@@ -589,34 +601,52 @@ onMounted(() => {
               </div>
               <p class="text-xs leading-relaxed text-ink-soft">{{ progress.get(game.id) ?? game.subtitle }}</p>
               <div v-if="game.status === 'available'" class="mt-2 flex gap-2">
-                <Button as-child class="h-10 flex-1 gap-1.5 rounded-lg px-2 text-[0.8125rem]">
+                <Button
+                  as-child
+                  :class="game.supportsMultiplayer ? 'h-10 shrink-0 gap-1.5 rounded-lg px-3 text-[0.8125rem]' : 'h-10 flex-1 gap-1.5 rounded-lg px-2 text-[0.8125rem]'"
+                >
                   <RouterLink :to="{ name: 'game-play', params: { slug: game.slug } }">
                     <Play :size="14" fill="currentColor" aria-hidden="true" />
                     {{ game.supportsMultiplayer ? '单人' : '开始游玩' }}
                   </RouterLink>
                 </Button>
-                <Button v-if="game.supportsMultiplayer" as-child variant="outline" class="h-10 flex-1 gap-1.5 rounded-lg px-2 text-[0.8125rem]">
-                  <RouterLink :to="{ name: 'game-play', params: { slug: game.slug }, query: { mode: 'duel-local' } }">
-                    <Swords :size="15" aria-hidden="true" />
-                    同屏双人
+                <Button
+                  v-if="game.supportsMultiplayer && isDualMemberReady && selectedOpponent"
+                  type="button"
+                  variant="outline"
+                  class="h-10 min-w-0 flex-1 gap-1.5 rounded-lg px-2.5 text-[0.8125rem]"
+                  :disabled="sendingSlug === game.slug"
+                  data-challenge-member-btn
+                  @click="handleSendChallenge(game)"
+                >
+                  <Swords :size="15" class="shrink-0" aria-hidden="true" />
+                  <span class="truncate">{{ sendingSlug === game.slug ? '发送战书…' : `向 ${selectedOpponent.name} 发起挑战` }}</span>
+                </Button>
+                <Button
+                  v-else-if="game.supportsMultiplayer && game.modes.includes('duel-seed')"
+                  as-child
+                  variant="outline"
+                  class="h-10 min-w-0 flex-1 gap-1.5 rounded-lg px-2 text-[0.8125rem]"
+                >
+                  <RouterLink :to="{ name: 'game-play', params: { slug: game.slug }, query: { mode: 'duel-seed' } }">
+                    <Swords :size="15" class="shrink-0" aria-hidden="true" />
+                    <span class="truncate">双机挑战码</span>
                   </RouterLink>
+                </Button>
+                <Button
+                  v-else-if="game.supportsMultiplayer"
+                  type="button"
+                  variant="outline"
+                  class="h-10 min-w-0 flex-1 gap-1.5 rounded-lg px-2 text-[0.8125rem]"
+                  @click="handleRequireDualMember(game)"
+                >
+                  <Swords :size="15" class="shrink-0" aria-hidden="true" />
+                  <span class="truncate">双机联机</span>
                 </Button>
               </div>
               <Button v-else class="mt-2 w-full" disabled>即将上线</Button>
             </div>
           </div>
-          <Button
-            v-if="game.status === 'available' && game.supportsMultiplayer && isDualMemberReady && selectedOpponent"
-            type="button"
-            variant="subtle"
-            class="mt-2 w-full"
-            :disabled="sendingSlug === game.slug"
-            data-challenge-member-btn
-            @click="handleSendChallenge(game)"
-          >
-            <Swords :size="15" aria-hidden="true" />
-            <span class="truncate">{{ sendingSlug === game.slug ? '正在发送战书…' : `向 ${selectedOpponent.name} 发起挑战` }}</span>
-          </Button>
           <div v-if="expandedGame === game.id" class="mt-3 space-y-2 border-t border-dashed border-rule pt-3 text-[0.8125rem] leading-relaxed text-ink-soft">
             <p class="text-ink">{{ game.description }}</p>
             <p>{{ game.controlsHint }}</p>

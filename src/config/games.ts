@@ -23,7 +23,7 @@ export interface MinigameConfig {
   readonly status: MinigameStatus
   readonly controlsHint: string
   readonly version: string
-  /** 支持的玩法模式：单人、同屏双人对战、好友同种子 PK。 */
+  /** 支持的玩法模式：单人、双机实时联机对战、好友同种子 PK。 */
   readonly modes: readonly MinigameMode[]
   readonly supportsMultiplayer: boolean
   /** 双人对战玩法简要说明，展示在大厅卡片中。 */
@@ -41,6 +41,10 @@ export type MinigameBridgeEventType =
   | 'level-clear'
   | 'score-update'
   | 'request-exit'
+  | 'request-duel'
+  | 'duel-live-state'
+  | 'duel-attack'
+  | 'duel-rtc-send'
   | 'duel-finish'
   | 'duel-share'
 
@@ -50,6 +54,10 @@ const BRIDGE_EVENT_TYPES: readonly MinigameBridgeEventType[] = [
   'level-clear',
   'score-update',
   'request-exit',
+  'request-duel',
+  'duel-live-state',
+  'duel-attack',
+  'duel-rtc-send',
   'duel-finish',
   'duel-share',
 ]
@@ -109,15 +117,15 @@ export const MINIGAMES: readonly MinigameConfig[] = [
     description:
       '拖动瞄准投放 Q 弹水果，相同水果碰撞瞬间合体升级，连合暴击冲刺金冠大西瓜，支持摇一摇与清小果道具。',
     category: 'merge',
-    tags: ['物理合成', '双人对战', '好友挑战码'],
+    tags: ['物理合成', '双机实时对战', '好友挑战码'],
     entryUrl: '/games-static/fruit-merge/index.html',
     aspectRatio: '9/16',
     status: 'available',
-    controlsHint: '滑动瞄准松手下落 · 同级合成升级 · 双人模式连合可向对方投放捣蛋果',
-    version: 'v1',
-    modes: ['solo', 'duel-local', 'duel-seed'],
+    controlsHint: '滑动瞄准松手下落 · 同级合成升级 · 双机对战连合可向对方手机投放捣蛋果',
+    version: 'v2',
+    modes: ['solo', 'duel-online', 'duel-seed'],
     supportsMultiplayer: true,
-    duelDescription: '同屏上下分屏实时对战（支持面对面翻转/双键盘），连合向对手抛掷捣蛋果，亦支持生成同种子战书发给好友 PK。',
+    duelDescription: '两台手机各自全屏操作，共享同一水果掉落序列；实时同步比分并向对手手机抛掷捣蛋果，亦支持同种子挑战码 PK。',
     themeColor: '#fff3d6',
     progressStorageKey: 'fruit_merge_best_score',
     progressUnit: 'score',
@@ -130,15 +138,15 @@ export const MINIGAMES: readonly MinigameConfig[] = [
     description:
       '从层层叠压的牧场方块中挑出亮面卡牌送入卡槽，凑齐 3 张同款秒速爆消，善用移出、撤回与洗牌杀出重围。',
     category: 'puzzle',
-    tags: ['堆叠三消', '双人竞速', '好友挑战码'],
+    tags: ['堆叠三消', '双机实时竞速', '好友挑战码'],
     entryUrl: '/games-static/sheep-stack/index.html',
     aspectRatio: '9/16',
     status: 'available',
     controlsHint: '点亮面牌入槽 · 3 张同款自动消除 · 移出3张/撤回/洗牌三大经典道具',
-    version: 'v1',
-    modes: ['solo', 'duel-local', 'duel-seed'],
+    version: 'v2',
+    modes: ['solo', 'duel-online', 'duel-seed'],
     supportsMultiplayer: true,
-    duelDescription: '双人同屏完全镜像牌堆竞速消消乐，先清盘或让对手爆槽即胜，连消还会释放云雾干扰，支持同局镜像挑战码。',
+    duelDescription: '两台手机各自全屏镜像牌堆竞速消消乐，实时同步清盘进度并在连消时向对手手机释放云雾干扰，亦支持同局镜像挑战码。',
     themeColor: '#c7f0a3',
     progressStorageKey: 'sheep_stack_highest_lvl',
     progressUnit: 'level',
@@ -149,17 +157,17 @@ export const MINIGAMES: readonly MinigameConfig[] = [
     title: '霓虹冰球大作战',
     subtitle: '拖动球拍，先得 7 分获胜',
     description:
-      '手机平放桌面即可双人面对面搓屏激战！真实弹射物理、拖尾火花与随机狂欢道具，先攻入 7 球加冕桌面球王。',
+      '两台手机实时联机各守己方球门！真实弹射物理、拖尾火花与随机狂欢道具，先攻入 7 球加冕球王。',
     category: 'arcade',
-    tags: ['面对面双人', '多点触控', '极速竞技'],
+    tags: ['双机实时联机', '霓虹物理', '极速竞技'],
     entryUrl: '/games-static/neon-air-hockey/index.html',
     aspectRatio: '9/16',
     status: 'available',
-    controlsHint: '各自在己方半场拖动击球（桌面端支持 WASD vs 方向键） · 单人可挑战三档 AI',
-    version: 'v1',
-    modes: ['solo', 'duel-local'],
+    controlsHint: '在己方手机下方拖动球拍击球（电脑支持 WASD/鼠标） · 单人可挑战三档 AI',
+    version: 'v2',
+    modes: ['solo', 'duel-online'],
     supportsMultiplayer: true,
-    duelDescription: '原生多点触控同屏双人实时对决，桌面端支持 WASD 与方向键双人同机，可选经典模式或随机道具狂欢模式。',
+    duelDescription: '两台手机各自操作己方半场实时联机对决，自动翻转视角各守下方球门，支持低延迟直连与随机狂欢道具。',
     themeColor: '#0b1020',
     progressStorageKey: 'neon_hockey_best_wins',
     progressUnit: 'wins',
