@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { test } from 'node:test'
 import { chromium, expect } from '@playwright/test'
+import { ledgerResponses } from './ledger-api.mjs'
 
 const account = {
   id: '11111111-1111-4111-8111-111111111111', name: '现金', kind: 'cash', icon: 'Wallet',
@@ -25,6 +26,7 @@ test('底栏保持固定且不遮住卷尾，键盘可打开记账面板', { tim
       reducedMotion: 'reduce', serviceWorkers: 'block',
     })
     const responses = {
+      ...ledgerResponses,
       '/api/auth/session': { authenticated: true },
       '/api/accounts': { accounts: [account], netWorthCents: 10000 },
       '/api/categories': { all: [], tree: { expense: [], income: [] } },

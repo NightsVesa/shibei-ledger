@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
+import { ledgerResponses } from './ledger-api.mjs'
 
 test('PWA 离线重开、记账、同步和动画无障碍', { timeout: 90000 }, async () => {
   const browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || undefined })
@@ -21,6 +22,7 @@ test('PWA 离线重开、记账、同步和动画无障碍', { timeout: 90000 },
     requests.push(`${request.method()} ${url.pathname} ${request.postDataJSON()?.amountCents ?? ''}`)
     let value
     if (url.pathname === '/api/auth/session') value = { authenticated: true }
+    else if (url.pathname in ledgerResponses) value = ledgerResponses[url.pathname]
     else if (url.pathname === '/api/accounts') value = { accounts: [account, bank], netWorthCents: 10000 }
     else if (url.pathname === '/api/categories') value = { all: [category], tree: { expense: [{ ...category, children: [] }], income: [] } }
     else if (url.pathname === '/api/offline') value = { items: [...transactions.values()], next: null, timeZone: 'Asia/Shanghai' }
@@ -160,7 +162,7 @@ test('PWA 离线重开、记账、同步和动画无障碍', { timeout: 90000 },
     await context.setOffline(true)
     await page.getByRole('main').getByRole('button', { name: /餐饮/ }).click()
     for (let i = 0; i < 4; i++) await page.getByRole('button', { name: '退格，长按清空' }).click()
-    await expect(page.getByLabel('金额 2 元', { exact: true })).toBeVisible()
+    await expect(page.getByLabel('金额（元）', { exact: true })).toHaveValue('2')
     await page.getByRole('button', { name: '保存修改', exact: true }).click()
     await expect(page.getByRole('status').filter({ hasText: '1 笔待同步' })).toBeVisible()
     await context.setOffline(false)
@@ -210,7 +212,7 @@ test('PWA 离线重开、记账、同步和动画无障碍', { timeout: 90000 },
         request.onsuccess = () => resolve(request.result)
         request.onerror = () => reject(request.error)
       })
-      return { online: navigator.onLine, queue: await read('outbox'), meta: await read('meta'), status: [...document.querySelectorAll('[role="status"]')].map((element) => element.textContent) }
+      return { online: navigator.onLine, queue: await read('outbox'), meta: (await read('meta')).map(item => item.key), status: [...document.querySelectorAll('[role="status"]')].map((element) => element.textContent) }
     }).catch(() => ({ unavailable: true })))
     throw error
   } finally { await browser.close() }
