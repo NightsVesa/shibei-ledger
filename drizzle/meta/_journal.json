@@ -64,6 +64,13 @@
       "when": 1798120000000,
       "tag": "0008_game_duels",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798206400000,
+      "tag": "0009_game_duel_live_state",
+      "breakpoints": true
     }
   ]
 }

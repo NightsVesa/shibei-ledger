@@ -5,7 +5,7 @@
 
 export type MinigameAspectRatio = '9/16' | '16/9' | '4/3' | '1/1'
 export type MinigameStatus = 'available' | 'coming-soon'
-export type MinigameMode = 'solo' | 'duel-local' | 'duel-seed'
+export type MinigameMode = 'solo' | 'duel-local' | 'duel-seed' | 'duel-online'
 export type MinigameCategory = 'puzzle' | 'merge' | 'arcade'
 export type MinigameProgressUnit = 'level' | 'score' | 'wins'
 
@@ -66,7 +66,7 @@ export interface MinigameBridgeEvent {
 }
 
 export function isMinigameMode(value: unknown): value is MinigameMode {
-  return value === 'solo' || value === 'duel-local' || value === 'duel-seed'
+  return value === 'solo' || value === 'duel-local' || value === 'duel-seed' || value === 'duel-online'
 }
 
 export function isMinigameBridgeEvent(value: unknown): value is MinigameBridgeEvent {

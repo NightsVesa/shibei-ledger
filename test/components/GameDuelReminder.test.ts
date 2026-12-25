@@ -43,6 +43,7 @@ const SAMPLE_DUEL: GameDuelDto = {
   winnerMemberId: null,
   winnerName: null,
   isDraw: false,
+  liveState: null,
   expiresAt: new Date(Date.now() + 600_000).toISOString(),
   acceptedAt: null,
   completedAt: null,

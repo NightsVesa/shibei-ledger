@@ -39,6 +39,7 @@ export function mapGameDuelDto(
     winnerMemberId: row.winnerMemberId,
     winnerName: row.winnerMemberId ? (memberNames.get(row.winnerMemberId) ?? null) : null,
     isDraw: row.isDraw,
+    liveState: row.liveState ?? null,
     expiresAt: row.expiresAt.toISOString(),
     acceptedAt: row.acceptedAt ? row.acceptedAt.toISOString() : null,
     completedAt: row.completedAt ? row.completedAt.toISOString() : null,

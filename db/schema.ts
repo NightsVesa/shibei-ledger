@@ -8,6 +8,7 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
   pgTable,
   smallint,
   text,
@@ -18,7 +19,7 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 
-// 业务枚举由 shared/domain 统一定义。
+import type { GameDuelLiveState } from '../shared/contracts.ts'
 import {
   ACCOUNT_KINDS,
   ACCOUNT_OWNER_KINDS,
@@ -511,6 +512,7 @@ export const gameDuels = pgTable(
     opponentScore: integer('opponent_score'),
     winnerMemberId: uuid('winner_member_id').references(() => members.id, { onDelete: 'set null' }),
     isDraw: boolean('is_draw').notNull().default(false),
+    liveState: jsonb('live_state').$type<GameDuelLiveState | null>(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     acceptedAt: timestamp('accepted_at', { withTimezone: true }),
     completedAt: timestamp('completed_at', { withTimezone: true }),

@@ -26,8 +26,11 @@ export default route({
       input.opponentMemberId,
     )
 
-    // 霓虹冰球仅支持面对面实时同屏模式，后端自动兜底修正 mode。
-    const effectiveMode = input.gameSlug === 'neon-air-hockey' ? 'duel-local' : input.mode
+    // 霓虹冰球不支持异步种子挑战码，统一归一化为双机实时联机模式（duel-online）。
+    const effectiveMode =
+      input.gameSlug === 'neon-air-hockey' && input.mode !== 'duel-local'
+        ? 'duel-online'
+        : input.mode
     const seed = input.seed ?? generateDuelSeed()
     const now = new Date()
     const expiresAt = new Date(now.getTime() + DUEL_INVITE_TTL_MS)

@@ -1,6 +1,7 @@
-/** 单场双人对战详情查询与状态流转（应战 / 拒绝 / 取消 / 提交比分结算）。 */
-import { eq } from 'drizzle-orm'
+/** 单场双人对战详情查询与状态流转（应战 / 拒绝 / 取消 / 双机实时状态同步 / 提交比分结算）。 */
+import { eq, sql } from 'drizzle-orm'
 import { gameDuels } from '../../db/schema.ts'
+import type { GameDuelSideLiveState } from '../../shared/contracts.ts'
 import { db } from '../_lib/db.ts'
 import {
   effectiveDuelStatus,
@@ -96,6 +97,43 @@ export default route({
       return
     }
 
+    if (input.action === 'sync') {
+      const isChallenger = existing.challengerMemberId === input.memberId
+      const isOpponent = existing.opponentMemberId === input.memberId
+      if (!isChallenger && !isOpponent) {
+        throw new ApiError(403, '只有参战成员可以同步对局状态', 'invalid_duel_transition')
+      }
+      if (currentStatus === 'completed') {
+        const names = await loadMemberNameMap()
+        json(res, 200, { duel: mapGameDuelDto(existing, names, now) })
+        return
+      }
+      if (currentStatus !== 'accepted') {
+        throw new ApiError(409, '请等待对方应战后再同步对局状态', 'invalid_duel_transition')
+      }
+
+      const sideKey = isChallenger ? 'challenger' : 'opponent'
+      const sidePayload: GameDuelSideLiveState = {
+        ...input.state,
+        updatedAt: now.getTime(),
+      }
+      const sideJson = JSON.stringify(sidePayload)
+
+      // 仅原子更新调用方自己的一侧 JSONB 键，避免两台手机并发写互相覆盖。
+      const [updated] = await db()
+        .update(gameDuels)
+        .set({
+          liveState: sql`jsonb_set(coalesce(${gameDuels.liveState}, '{"challenger":null,"opponent":null}'::jsonb), ${`{${sideKey}}`}::text[], ${sideJson}::jsonb, true)`,
+          updatedAt: now,
+        })
+        .where(eq(gameDuels.id, id))
+        .returning()
+
+      const names = await loadMemberNameMap()
+      json(res, 200, { duel: mapGameDuelDto(updated ?? existing, names, now) })
+      return
+    }
+
     // action === 'submit-score'
     const isChallenger = existing.challengerMemberId === input.memberId
     const isOpponent = existing.opponentMemberId === input.memberId
@@ -114,8 +152,13 @@ export default route({
     let nextChallengerScore = existing.challengerScore
     let nextOpponentScore = existing.opponentScore
 
-    if (existing.mode === 'duel-local' && input.opponentScore !== undefined) {
-      // 同屏对战一次上报双方比分
+    const canSubmitBothSides =
+      input.opponentScore !== undefined &&
+      (existing.mode === 'duel-local' ||
+        (existing.mode === 'duel-online' && existing.gameSlug === 'neon-air-hockey' && isChallenger))
+
+    if (canSubmitBothSides && input.opponentScore !== undefined) {
+      // 同屏对战或双机冰球房主一次上报双方权威比分
       if (isChallenger) {
         nextChallengerScore = input.score
         nextOpponentScore = input.opponentScore

@@ -32,7 +32,7 @@ const DUEL_ID = '33333333-3333-4333-8333-333333333333'
 const BASE_DUEL = {
   id: DUEL_ID,
   gameSlug: 'fruit-merge' as const,
-  mode: 'duel-seed' as const,
+  mode: 'duel-online' as const,
   status: 'pending' as const,
   seed: 456789,
   challengerMemberId: MEMBER_A,
@@ -41,6 +41,7 @@ const BASE_DUEL = {
   opponentScore: null as number | null,
   winnerMemberId: null as string | null,
   isDraw: false,
+  liveState: null as Record<string, unknown> | null,
   expiresAt: new Date(Date.now() + 600_000),
   acceptedAt: null as Date | null,
   completedAt: null as Date | null,
@@ -136,7 +137,7 @@ describe('/api/game-duels 双人记账成员对战接口', () => {
     })
     expect(sameRes.status).toBe(400)
 
-    // 正常发起挑战（霓虹冰球自动归一化为 duel-local）
+    // 正常发起挑战（霓虹冰球自动归一化为 duel-online 双机实时联机模式）
     mockSelect.mockReturnValueOnce({
       from: () => ({
         where: async () => [
@@ -168,10 +169,115 @@ describe('/api/game-duels 双人记账成员对战接口', () => {
     })
 
     expect(okRes.status).toBe(201)
-    expect(okRes.body?.duel.mode).toBe('duel-local')
+    expect(okRes.body?.duel.mode).toBe('duel-online')
     expect(okRes.body?.duel.challengerName).toBe('阿明')
     expect(okRes.body?.duel.opponentName).toBe('小红')
     expect(okRes.body?.duel.status).toBe('pending')
+  })
+
+  test('PATCH /api/game-duels/:id 支持 sync 双机实时状态/信令同步及冰球房主权威结算', async () => {
+    const acceptedHockey = {
+      ...BASE_DUEL,
+      gameSlug: 'neon-air-hockey' as const,
+      mode: 'duel-online' as const,
+      status: 'accepted' as const,
+      acceptedAt: new Date('2026-12-24T03:01:00.000Z'),
+    }
+
+    // 1. 参战方同步实时状态（含 WebRTC 信令与干扰事件）
+    mockSelect
+      .mockReturnValueOnce({
+        from: () => ({
+          where: () => ({
+            limit: async () => [acceptedHockey],
+          }),
+        }),
+      })
+      .mockReturnValueOnce({
+        from: async () => [
+          { id: MEMBER_A, name: '阿明' },
+          { id: MEMBER_B, name: '小红' },
+        ],
+      })
+    mockUpdate.mockReturnValueOnce({
+      set: () => ({
+        where: () => ({
+          returning: async () => [
+            {
+              ...acceptedHockey,
+              liveState: {
+                challenger: {
+                  score: 3,
+                  progress: 42,
+                  status: 'playing',
+                  rtc: { sessionId: 'sess-1', sdp: 'v=0', sdpType: 'offer', updatedAt: 1000 },
+                  updatedAt: 1000,
+                },
+                opponent: null,
+              },
+            },
+          ],
+        }),
+      }),
+    })
+
+    const syncRes = await invoke(itemHandler, {
+      method: 'PATCH',
+      params: { id: DUEL_ID },
+      body: {
+        action: 'sync',
+        memberId: MEMBER_A,
+        state: {
+          score: 3,
+          progress: 42,
+          status: 'playing',
+          rtc: { sessionId: 'sess-1', sdp: 'v=0', sdpType: 'offer', updatedAt: 1000 },
+        },
+      },
+    })
+    expect(syncRes.status).toBe(200)
+    expect(syncRes.body?.duel.liveState?.challenger?.score).toBe(3)
+    expect(syncRes.body?.duel.liveState?.challenger?.rtc?.sdpType).toBe('offer')
+
+    // 2. 双机霓虹冰球房主（发起方）一次上报权威双方比分并立即结算
+    mockSelect
+      .mockReturnValueOnce({
+        from: () => ({
+          where: () => ({
+            limit: async () => [acceptedHockey],
+          }),
+        }),
+      })
+      .mockReturnValueOnce({
+        from: async () => [
+          { id: MEMBER_A, name: '阿明' },
+          { id: MEMBER_B, name: '小红' },
+        ],
+      })
+    mockUpdate.mockReturnValueOnce({
+      set: (vals: Record<string, unknown>) => ({
+        where: () => ({
+          returning: async () => [{ ...acceptedHockey, ...vals }],
+        }),
+      }),
+    })
+
+    const hockeyFinish = await invoke(itemHandler, {
+      method: 'PATCH',
+      params: { id: DUEL_ID },
+      body: {
+        action: 'submit-score',
+        memberId: MEMBER_A,
+        score: 7,
+        opponentScore: 4,
+        winner: 'challenger',
+      },
+    })
+    expect(hockeyFinish.status).toBe(200)
+    expect(hockeyFinish.body?.duel.status).toBe('completed')
+    expect(hockeyFinish.body?.duel.challengerScore).toBe(7)
+    expect(hockeyFinish.body?.duel.opponentScore).toBe(4)
+    expect(hockeyFinish.body?.duel.winnerMemberId).toBe(MEMBER_A)
   })
 
   test('PATCH /api/game-duels/:id 仅允许被挑战成员应战，并支持双人比分结算判定胜者', async () => {
