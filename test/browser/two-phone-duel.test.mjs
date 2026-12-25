@@ -18,6 +18,7 @@ const MEMBERS = [
 function createInMemoryDuelBackend() {
   const duels = new Map()
   let idCounter = 1
+  const submissions = []
 
   function memberName(id) {
     return MEMBERS.find((m) => m.id === id)?.name ?? '成员'
@@ -124,6 +125,7 @@ function createInMemoryDuelBackend() {
         const id = path.split('/').at(-1)
         const duel = duels.get(id)
         if (!duel) return route.fulfill({ status: 404, json: { error: '不存在', code: 'duel_not_found' } })
+        duel.serverTime = Date.now()
         if (method === 'GET') {
           return route.fulfill({ json: { duel } })
         }
@@ -149,6 +151,8 @@ function createInMemoryDuelBackend() {
               duel.liveState.startsAt ??= Date.now() + 600
             }
           } else if (body.action === 'submit-score' && duel.status === 'accepted') {
+            submissions.push(body)
+            if (submissions.length === 1) return route.fulfill({ status: 503, json: { error: '暂时不可用' } })
             const isChallenger = body.memberId === duel.challengerMemberId
             const canSubmitBoth =
               body.opponentScore !== undefined &&
@@ -189,7 +193,7 @@ function createInMemoryDuelBackend() {
     })
   }
 
-  return { duels, installOnContext }
+  return { duels, submissions, installOnContext }
 }
 
 async function openPhone(browser, backend, memberId, tag) {
@@ -223,14 +227,26 @@ async function maybeShot(page, name) {
   await page.screenshot({ path: path.join(MEDIA_DIR, `${name}.png`) })
 }
 
-test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠叠乐分别在两台手机独立操作并分屏实时观战对手', { timeout: 110000 }, async () => {
+test('双机实时对战全链路 · WebRTC 直连', { timeout: 110000 }, () => playDuels(true))
+test('双机实时对战全链路 · 仅 HTTP 中转', { timeout: 110000 }, () => playDuels(false))
+
+async function playDuels(direct) {
   const browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || undefined })
   const backend = createInMemoryDuelBackend()
   const phoneA = await openPhone(browser, backend, MEMBER_A, 'phone-a')
   const phoneB = await openPhone(browser, backend, MEMBER_B, 'phone-b')
+  const phones = [phoneA, phoneB]
+  const checkTransport = () => Promise.all(phones.map(({ page }) =>
+    expect(page.locator('[data-live-duel-bar]')).toContainText(direct ? '直连' : '联机', { timeout: 10000 }),
+  ))
 
   try {
     // ========== 场景 1：霓虹冰球双机实时联机 ==========
+    if (!direct) {
+      for (const phone of phones) {
+        await phone.context.addInitScript(() => { window.RTCPeerConnection = undefined })
+      }
+    }
     await Promise.all([
       phoneA.page.goto(`${BASE_URL}/games`),
       phoneB.page.goto(`${BASE_URL}/games`),
@@ -268,14 +284,14 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
     await expect(frameA.locator('.hud-p2')).not.toHaveClass(/face-flip/)
     await expect(frameB.locator('.hud-p2')).not.toHaveClass(/face-flip/)
 
-    // 等待双机 WebRTC P2P 实时直连建立（两台同机浏览器应当直接升级为 ⚡ 实时直连）
-    await expect(frameA.locator('#online-status-pill')).toHaveText('⚡ 实时直连', { timeout: 10000 })
-    await expect(frameB.locator('#online-status-pill')).toHaveText('⚡ 实时直连', { timeout: 10000 })
-    console.info('[two-phone-test] 霓虹冰球双机 WebRTC P2P 实时直连成功！')
+    await checkTransport()
+    for (const frame of [frameA, frameB]) {
+      await expect(frame.locator('#online-status-pill')).toHaveText(direct ? '⚡ 实时直连' : '🌐 联机同步')
+    }
 
     await expect(phoneA.page.locator('iframe')).not.toHaveAttribute('inert', '')
     await expect(phoneB.page.locator('iframe')).not.toHaveAttribute('inert', '')
-    // 手机 B 在自己屏幕下方拖动球拍，验证不报错且实时通过 P2P 通道发送
+    // 手机 B 在自己屏幕下方拖动球拍，验证房主视角收到旋转 180° 后的球拍位置
     const canvasB = frameB.locator('#rink-canvas')
     const boxB = await canvasB.boundingBox()
     assert.ok(boxB && boxB.width > 100 && boxB.height > 200)
@@ -286,6 +302,10 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
 
     // 手机 A 也在下方击球并截双机对战图
     const canvasA = frameA.locator('#rink-canvas')
+    await expect.poll(() => canvasA.evaluate(() => {
+      const { p2, W } = window.__NEON_AIR_HOCKEY_DEBUG__.getState()
+      return p2.tx / W
+    })).toBeCloseTo(0.22, 1)
     const boxA = await canvasA.boundingBox()
     assert.ok(boxA && boxA.width > 100)
     await phoneA.page.mouse.move(boxA.x + boxA.width * 0.5, boxA.y + boxA.height * 0.82)
@@ -295,6 +315,22 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
     await phoneA.page.waitForTimeout(350)
     await maybeShot(phoneA.page, '01-hockey-phone-a')
     await maybeShot(phoneB.page, '02-hockey-phone-b')
+
+    // 通过游戏物理入口连续进球，首个交分请求模拟 503，重试后双方应得到一致的结果。
+    await canvasA.evaluate(() => {
+      const game = window.__NEON_AIR_HOCKEY_DEBUG__
+      const state = game.getState()
+      for (let i = 0; i < 7 && !state.matchOver; i++) {
+        state.pauseTimer = 0
+        Object.assign(state.puck, { x: state.W / 2, y: state.PAD - state.PUCK_R, vx: 0, vy: -600 })
+        game.step(1 / 60)
+      }
+    })
+    await expect(frameA.locator('#modal-desc')).toContainText('阿明 7 : 0 小红，战绩已同步', { timeout: 8000 })
+    await expect(frameB.locator('#modal-desc')).toContainText('小红 0 : 7 阿明，战绩已同步', { timeout: 8000 })
+    assert.equal(backend.submissions.length, 2)
+    assert.deepEqual(backend.submissions[0], backend.submissions[1])
+    assert.equal(backend.submissions[0].memberId, MEMBER_A)
 
     // ========== 场景 2：合成大西瓜双机上下分屏实时观战对手果罐 ==========
     await Promise.all([
@@ -313,6 +349,7 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
     await expect(phoneB.page).toHaveURL(/\/games\/fruit-merge\?mode=duel-online&duelId=/, { timeout: 10000 })
     await expect(phoneA.page).toHaveURL(/\/games\/fruit-merge\?mode=duel-online&duelId=/, { timeout: 10000 })
 
+    await checkTransport()
     const fruitFrameA = phoneA.page.frameLocator('iframe')
     const fruitFrameB = phoneB.page.frameLocator('iframe')
 
@@ -389,6 +426,7 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
     await expect(phoneB.page).toHaveURL(/\/games\/sheep-stack\?mode=duel-online&duelId=/, { timeout: 10000 })
     await expect(phoneA.page).toHaveURL(/\/games\/sheep-stack\?mode=duel-online&duelId=/, { timeout: 10000 })
 
+    await checkTransport()
     const sheepFrameA = phoneA.page.frameLocator('iframe')
     const sheepFrameB = phoneB.page.frameLocator('iframe')
 
@@ -464,4 +502,4 @@ test('双机实时对战全链路：霓虹冰球、合成大西瓜、羊羊叠�
     await phoneB.context.close()
     await browser.close()
   }
-})
+}
