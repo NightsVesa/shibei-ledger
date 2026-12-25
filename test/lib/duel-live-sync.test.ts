@@ -39,6 +39,7 @@ describe('双机实时联机同步会话 (duel-live-sync)', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   test('双机对战实时同步双方分数、去重派发攻击事件，并在结算时通知完成', async () => {
@@ -206,5 +207,79 @@ describe('双机实时联机同步会话 (duel-live-sync)', () => {
     } finally {
       ;(globalThis as Record<string, unknown>).RTCPeerConnection = origRtc
     }
+  })
+
+  function direct(gameSlug: GameDuelDto['gameSlug']) {
+    const channel = {
+      readyState: 'open', bufferedAmount: 0, send: vi.fn(), close: vi.fn(),
+      onopen: () => {}, onmessage: (_event: { data: string }) => {},
+    }
+    const peer = {
+      createDataChannel: () => channel,
+      createOffer: async () => ({ sdp: 'offer' }),
+      setLocalDescription: async () => {},
+      close: vi.fn(), connectionState: 'connected', onconnectionstatechange: () => {},
+    }
+    vi.stubGlobal('RTCPeerConnection', class { constructor() { return peer } })
+    const writes: GameDuelSideLiveState[] = []
+    const attacks: number[] = []
+    const scores: number[] = []
+    const duel = makeDuel({ gameSlug })
+    const session = createDuelLiveSession({
+      duelId: DUEL_ID, gameSlug, role: 'challenger',
+      syncState: async state => { writes.push(state); return writes.length === 1 ? null : duel },
+      fetchDuel: async () => duel,
+      onConnectionChange: vi.fn(), onDuelCompleted: vi.fn(),
+      onRemoteAttack: attack => attacks.push(attack.seq),
+      onRtcMessage: packet => scores.push(Number(packet.score)),
+      onRemoteState: remote => scores.push(remote.score),
+    })
+    session.start()
+    return { session, peer, channel, writes, attacks, scores, duel }
+  }
+
+  test('丢失的 offer 重发，直连断开时立即中继缓存的最新帧', async () => {
+    const { session, peer, channel, writes } = direct('neon-air-hockey')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(writes.map(s => s.rtc?.sdp)).toEqual(['offer', 'offer'])
+    channel.onopen()
+    session.sendRtcPacket({ mx: 0.77, my: 0.8 })
+    peer.connectionState = 'disconnected'
+    peer.onconnectionstatechange()
+    await vi.advanceTimersByTimeAsync(20)
+    expect(writes.at(-1)?.hockey?.mx).toBe(0.77)
+    expect(channel.close).toHaveBeenCalledOnce()
+    session.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  test('直连静默失效时切回中继，即使原通道仍为 open', async () => {
+    const { session, channel, writes } = direct('neon-air-hockey')
+    await vi.advanceTimersByTimeAsync(500)
+    channel.onopen()
+    session.sendRtcPacket({ mx: 0.31, my: 0.55 })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(channel.close).toHaveBeenCalledOnce()
+    expect(writes.at(-1)?.hockey?.mx).toBe(0.31)
+    session.stop()
+  })
+
+  test('跨通道旧帧不回退，乱序攻击可补齐且不会重复执行', async () => {
+    const { session, channel, attacks, scores, duel, writes } = direct('fruit-merge')
+    await vi.advanceTimersByTimeAsync(500)
+    channel.onopen()
+    for (const seq of [2, 1, 2]) {
+      channel.onmessage({ data: JSON.stringify({ _kind: 'attack', kind: 'garbage', seq, at: 100 }) })
+    }
+    channel.onmessage({ data: JSON.stringify({ _kind: 'live-state', score: 120, stateSeq: 12 }) })
+    duel.liveState!.opponent = {
+      score: 70, progress: 0, updatedAt: 100, status: 'playing', stateSeq: 7,
+      attacks: [{ seq: 1, kind: 'garbage', power: 1, at: 100 }],
+    }
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(scores).toEqual([120])
+    expect(attacks).toEqual([2, 1])
+    expect(writes.at(-1)?.attackAck).toBe(2)
+    session.stop()
   })
 })

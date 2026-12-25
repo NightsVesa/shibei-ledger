@@ -660,6 +660,8 @@ export interface GameDuelLiveBoardSnapshot {
 export type GameDuelSideStatus = 'ready' | 'playing' | 'danger' | 'finished' | 'overflow'
 
 export interface GameDuelSideLiveState {
+  stateSeq?: number
+  attackAck?: number
   score: number
   progress: number
   remaining?: number

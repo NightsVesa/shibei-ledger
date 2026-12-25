@@ -1,16 +1,11 @@
-/**
- * 双机联机实时同步会话：
- * 1. 所有双机对战（fruit-merge / sheep-stack / neon-air-hockey）通过 /api/game-duels/:id 的 liveState 双向同步分数、进度与干扰攻击。
- * 2. 霓虹冰球（neon-air-hockey）额外通过 liveState.rtc 交换 SDP 与 ICE，建立低延迟 WebRTC DataChannel 直连；
- *    若网络环境受限无法直连，自动降级为 HTTP 中继同步，保证两台手机始终可顺利开打。
- */
+// 三款游戏共用 HTTP 信令和状态中继，直连可用时优先发送 WebRTC 数据帧。
+import { duelLiveAttackSchema, duelLiveHockeySchema, gameDuelLiveSideSchema } from '@shared/duel-live'
 import type {
   GameDuelDto,
   GameDuelLiveAttack,
   GameDuelLiveBoardSnapshot,
   GameDuelLiveHockeyFrame,
   GameDuelLiveRtcSignal,
-  GameDuelRtcCandidate,
   GameDuelSideLiveState,
   GameDuelSideStatus,
 } from '@shared/contracts'
@@ -127,528 +122,359 @@ function packetToHockeyFrame(
 
 export function createDuelLiveSession(options: DuelLiveSessionOptions): DuelLiveSession {
   const isHockey = options.gameSlug === 'neon-air-hockey'
-  const enableRtc =
-    options.gameSlug === 'neon-air-hockey' ||
-    options.gameSlug === 'fruit-merge' ||
-    options.gameSlug === 'sheep-stack'
-  const mySessionId = makeSessionId()
-
+  const host = options.role === 'challenger'
+  const expectedAttack = options.gameSlug === 'sheep-stack' ? 'fog' : 'garbage'
   let stopped = false
-  let completedNotified = false
   let inFlight = false
   let pendingFlush = false
   let dirty = true
-  let pollTimer: ReturnType<typeof setTimeout> | null = null
-  let fallbackTimer: ReturnType<typeof setTimeout> | null = null
-  let iceFlushTimer: ReturnType<typeof setTimeout> | null = null
-
-  let attackSeq = 0
-  let hockeySeq = 0
-  let seenRemoteAttackSeq = 0
-  let seenRemoteHockeySeq = 0
-  let transport: DuelTransportState = isHockey ? 'connecting' : 'relay'
+  let failures = 0
+  let pollTimer: ReturnType<typeof setTimeout> | undefined
+  let watchdog: ReturnType<typeof setInterval> | undefined
+  let transport: DuelTransportState = 'connecting'
   let peerOnline = false
+  let lastPeer = 0
+  let lastDirect = 0
+  let lastHttpUpdate = -1
+  let lastWrite = 0
+  let retryAt = 0
+  let retries = 0
 
-  const outgoingAttacks: GameDuelLiveAttack[] = []
-  let localRtc: GameDuelLiveRtcSignal | undefined
-  let localHockey: GameDuelLiveHockeyFrame | undefined
-  let localBoard: GameDuelLiveBoardSnapshot | undefined
+  let stateSeq = 0
+  let seenState = -1
+  let seenHockey = -1
+  let attackSeq = 0
+  let attackAck = 0
+  const received = new Set<number>()
+  const outgoing: GameDuelLiveAttack[] = []
   let localState: GameDuelSideLiveState = {
-    score: 0,
-    progress: 0,
-    status: 'ready',
-    updatedAt: Date.now(),
+    score: 0, progress: 0, status: 'ready', updatedAt: Date.now(),
   }
-
-  // WebRTC 状态（仅冰球实时物理直连使用）
+  let localHockey: GameDuelLiveHockeyFrame | undefined
+  let localRtc: GameDuelLiveRtcSignal | undefined
   let pc: RTCPeerConnection | null = null
   let dc: RTCDataChannel | null = null
-  let remoteRtcSessionId = ''
-  let remoteSdpApplied = false
-  let appliedRemoteCandidateCount = 0
-  let pendingRemoteCandidates: GameDuelRtcCandidate[] = []
+  let appliedCandidates = 0
+  let lastOffer = ''
+  let connectingSince = 0
 
-  function emitConnection(): void {
-    if (stopped) return
+  function connection(next: DuelTransportState, online: boolean) {
+    if (stopped || (transport === next && peerOnline === online)) return
+    transport = next
+    peerOnline = online
     options.onConnectionChange({ transport, peerOnline })
   }
 
-  function setTransport(next: DuelTransportState): void {
-    if (transport === next) return
-    transport = next
-    emitConnection()
+  function heardPeer(direct: boolean) {
+    lastPeer = Date.now()
+    if (direct) lastDirect = lastPeer
+    connection(direct ? 'p2p' : transport, true)
   }
 
-  function markPeerOnline(): void {
-    if (peerOnline) return
-    peerOnline = true
-    emitConnection()
+  function closeRtc() {
+    if (dc) {
+      dc.onclose = dc.onerror = dc.onmessage = dc.onopen = null
+      dc.close()
+      dc = null
+    }
+    if (pc) {
+      pc.onicecandidate = pc.onconnectionstatechange = pc.ondatachannel = null
+      pc.close()
+      pc = null
+    }
+    localRtc = undefined
+    appliedCandidates = 0
+  }
+
+  function fallback() {
+    if (stopped) return
+    closeRtc()
+    connection('relay', peerOnline)
+    retryAt = Date.now() + 5000 * 2 ** retries
+    dirty = true
+    void pump(true)
+  }
+
+  function send(packet: object) {
+    if (transport !== 'p2p' || dc?.readyState !== 'open') return
+    try {
+      if (dc.bufferedAmount > 65536) return
+      dc.send(JSON.stringify(packet))
+    } catch {
+      fallback()
+    }
+  }
+
+  // 只确认连续收到的事件。缺失的事件留在对方的 HTTP 发送窗口中。
+  function receiveAttack(attack: GameDuelLiveAttack) {
+    if (isHockey || attack.kind !== expectedAttack || attack.seq <= attackAck ||
+        attack.seq > attackAck + MAX_ATTACK_HISTORY || received.has(attack.seq)) return
+    received.add(attack.seq)
+    while (received.delete(attackAck + 1)) attackAck++
+    dirty = true
+    options.onRemoteAttack(attack)
+  }
+
+  function receiveHockey(frame: GameDuelLiveHockeyFrame) {
+    if (!isHockey || frame.seq <= seenHockey || (!host && !frame.puck)) return
+    seenHockey = frame.seq
+    options.onRtcMessage(frame as unknown as Record<string, unknown>)
+  }
+
+  function acceptState(state: Pick<GameDuelSideLiveState, 'stateSeq' | 'board'>) {
+    if (state.board && state.board.kind !== options.gameSlug) return false
+    const seq = state.stateSeq ?? state.board?.seq
+    if (seq !== undefined && seq <= seenState) return false
+    if (seq !== undefined) seenState = seq
+    return true
+  }
+
+  function attach(channel: RTCDataChannel) {
+    dc = channel
+    channel.onopen = () => {
+      if (stopped || dc !== channel) return
+      heardPeer(true)
+      retries = 0
+      dirty = true
+      void pump(true)
+    }
+    channel.onclose = channel.onerror = fallback
+    channel.onmessage = (event) => {
+      if (stopped || channel !== dc || typeof event.data !== 'string' || event.data.length > 16384) return
+      let packet: Record<string, unknown>
+      try {
+        packet = JSON.parse(event.data)
+      } catch { return }
+      if (!packet || typeof packet !== 'object') return
+      if (packet._kind === 'heartbeat') {
+        heardPeer(true)
+      } else if (packet._kind === 'attack') {
+        const attack = duelLiveAttackSchema.safeParse(packet)
+        if (!attack.success) return
+        heardPeer(true)
+        receiveAttack(attack.data)
+      } else if (packet._kind === 'live-state' && !isHockey) {
+        const parsed = gameDuelLiveSideSchema.safeParse(packet)
+        if (!parsed.success || parsed.data.stateSeq === undefined) return
+        heardPeer(true)
+        if (acceptState(parsed.data)) options.onRtcMessage({ ...parsed.data, _kind: 'live-state' })
+      } else if (isHockey) {
+        const frame = duelLiveHockeySchema.safeParse(packet)
+        if (!frame.success) return
+        heardPeer(true)
+        receiveHockey(frame.data)
+      }
+    }
+  }
+
+  function createPeer(sessionId: string) {
+    closeRtc()
+    const conn = new RTCPeerConnection({ iceServers: options.iceServers ?? DEFAULT_ICE_SERVERS })
+    pc = conn
+    connectingSince = Date.now()
+    const candidates: NonNullable<GameDuelLiveRtcSignal['candidates']> = []
+    const signal: GameDuelLiveRtcSignal = { sessionId, candidates, updatedAt: Date.now() }
+    localRtc = signal
+    conn.onicecandidate = ({ candidate }) => {
+      if (stopped || pc !== conn || !candidate || candidates.length >= MAX_ICE_CANDIDATES) return
+      candidates.push({
+        candidate: candidate.candidate, sdpMid: candidate.sdpMid, sdpMLineIndex: candidate.sdpMLineIndex,
+      })
+      signal.updatedAt = Date.now()
+      dirty = true
+    }
+    conn.onconnectionstatechange = () => {
+      if (pc === conn && ['disconnected', 'failed', 'closed'].includes(conn.connectionState)) fallback()
+    }
+    conn.ondatachannel = ({ channel }) => {
+      if (pc === conn && !dc && !host) attach(channel)
+      else channel.close()
+    }
+    return conn
+  }
+
+  async function offer() {
+    let conn: RTCPeerConnection | undefined
+    try {
+      conn = createPeer(makeSessionId())
+      attach(conn.createDataChannel('duel', { ordered: false, maxRetransmits: 0 }))
+      const description = await conn.createOffer()
+      if (conn !== pc) return
+      await conn.setLocalDescription(description)
+      if (conn !== pc || !localRtc) return
+      Object.assign(localRtc, { sdp: description.sdp, sdpType: 'offer', updatedAt: Date.now() })
+      void pump(true)
+    } catch {
+      if (!conn || conn === pc) fallback()
+    }
+  }
+
+  // pump 串行应用远端 SDP 及其增量 ICE，过期协商不得修改新连接。
+  async function applySignal(remote: GameDuelLiveRtcSignal) {
+    if (typeof RTCPeerConnection === 'undefined' || !remote.sdp || transport === 'p2p') return
+    let conn = pc
+    try {
+      if (!host && remote.sdpType === 'offer' && remote.sessionId !== lastOffer) {
+        lastOffer = remote.sessionId
+        conn = createPeer(remote.sessionId)
+        await conn.setRemoteDescription({ type: 'offer', sdp: remote.sdp })
+        if (pc !== conn) return
+        const answer = await conn.createAnswer()
+        if (pc !== conn) return
+        await conn.setLocalDescription(answer)
+        if (pc !== conn || !localRtc) return
+        Object.assign(localRtc, { sdp: answer.sdp, sdpType: 'answer', updatedAt: Date.now() })
+        pendingFlush = true
+      }
+      if (!conn || remote.sessionId !== localRtc?.sessionId) return
+      if (host && remote.sdpType === 'answer' && !conn.remoteDescription) {
+        await conn.setRemoteDescription({ type: 'answer', sdp: remote.sdp })
+      }
+      if (!conn.remoteDescription) return
+      for (const candidate of (remote.candidates ?? []).slice(appliedCandidates)) {
+        if (pc !== conn) return
+        appliedCandidates++
+        try { await conn.addIceCandidate(candidate) } catch { /* 单条 ICE 不可用时继续尝试下一条 */ }
+      }
+    } catch {
+      if (conn === pc) fallback()
+    }
   }
 
   function buildPayload(): GameDuelSideLiveState {
     return {
       ...localState,
-      ...(outgoingAttacks.length > 0 ? { attacks: outgoingAttacks.slice(-MAX_ATTACK_HISTORY) } : {}),
-      ...(localRtc ? { rtc: { ...localRtc, candidates: localRtc.candidates?.slice(0, MAX_ICE_CANDIDATES) } } : {}),
+      stateSeq,
+      attackAck,
+      ...(outgoing.length ? { attacks: outgoing.slice(0, MAX_ATTACK_HISTORY) } : {}),
+      ...(localRtc?.sdp && transport !== 'p2p' ? { rtc: { ...localRtc, candidates: localRtc.candidates?.slice() } } : {}),
       ...(localHockey ? { hockey: localHockey } : {}),
-      ...(localBoard ? { board: localBoard } : {}),
       updatedAt: Date.now(),
     }
   }
 
-  function closeRtc(): void {
-    if (iceFlushTimer !== null) {
-      clearTimeout(iceFlushTimer)
-      iceFlushTimer = null
-    }
-    if (dc) {
-      dc.onopen = null
-      dc.onclose = null
-      dc.onerror = null
-      dc.onmessage = null
-      try {
-        dc.close()
-      } catch {
-        // 忽略关闭异常
-      }
-      dc = null
-    }
-    if (pc) {
-      pc.onicecandidate = null
-      pc.onconnectionstatechange = null
-      pc.ondatachannel = null
-      try {
-        pc.close()
-      } catch {
-        // 忽略关闭异常
-      }
-      pc = null
-    }
-    remoteSdpApplied = false
-    appliedRemoteCandidateCount = 0
-    pendingRemoteCandidates = []
-  }
-
-  function attachDataChannel(channel: RTCDataChannel): void {
-    dc = channel
-    channel.onopen = () => {
-      if (stopped) return
-      if (fallbackTimer !== null) {
-        clearTimeout(fallbackTimer)
-        fallbackTimer = null
-      }
-      peerOnline = true
-      transport = 'p2p'
-      emitConnection()
-    }
-    channel.onclose = () => {
-      if (stopped) return
-      if (transport === 'p2p') {
-        setTransport('relay')
-        scheduleNextPoll(150)
-      }
-    }
-    channel.onerror = () => {
-      if (stopped) return
-      if (transport === 'p2p') {
-        setTransport('relay')
-      }
-    }
-    channel.onmessage = (event) => {
-      if (stopped || typeof event.data !== 'string') return
-      try {
-        const packet = JSON.parse(event.data) as Record<string, unknown>
-        markPeerOnline()
-        if (packet._kind === 'attack' && typeof packet.seq === 'number') {
-          if (packet.seq > seenRemoteAttackSeq) {
-            seenRemoteAttackSeq = packet.seq
-            options.onRemoteAttack({
-              seq: packet.seq,
-              kind: packet.kind === 'fog' ? 'fog' : 'garbage',
-              power: typeof packet.power === 'number' ? packet.power : 1,
-              at: typeof packet.at === 'number' ? packet.at : Date.now(),
-            })
-          }
-          return
-        }
-        options.onRtcMessage(packet)
-      } catch {
-        // 忽略异常数据包
-      }
-    }
-  }
-
-  function createPeerConnection(sessionIdForRtc: string): RTCPeerConnection | null {
-    if (typeof RTCPeerConnection === 'undefined') return null
-    closeRtc()
-    const conn = new RTCPeerConnection({
-      iceServers: options.iceServers ?? DEFAULT_ICE_SERVERS,
-    })
-    pc = conn
-    const localCandidates: GameDuelRtcCandidate[] = []
-    localRtc = {
-      sessionId: sessionIdForRtc,
-      candidates: localCandidates,
-      updatedAt: Date.now(),
-    }
-
-    conn.onicecandidate = (event) => {
-      if (stopped || !event.candidate || !localRtc) return
-      if (localCandidates.length >= MAX_ICE_CANDIDATES) return
-      localCandidates.push({
-        candidate: event.candidate.candidate,
-        sdpMid: event.candidate.sdpMid,
-        sdpMLineIndex: event.candidate.sdpMLineIndex,
-      })
-      localRtc.updatedAt = Date.now()
-      dirty = true
-      if (iceFlushTimer === null) {
-        iceFlushTimer = setTimeout(() => {
-          iceFlushTimer = null
-          void pump(true)
-        }, 160)
-      }
-    }
-
-    conn.onconnectionstatechange = () => {
-      if (stopped || !pc) return
-      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-        if (transport !== 'relay') {
-          setTransport('relay')
-          scheduleNextPoll(150)
-        }
-      }
-    }
-
-    return conn
-  }
-
-  async function flushPendingRemoteCandidates(): Promise<void> {
-    if (!pc || !remoteSdpApplied || pendingRemoteCandidates.length === 0) return
-    const queued = pendingRemoteCandidates.splice(0, pendingRemoteCandidates.length)
-    for (const cand of queued) {
-      try {
-        await pc.addIceCandidate(cand)
-      } catch {
-        // 忽略过期或不兼容的 ICE 候选
-      }
-    }
-  }
-
-  async function startHostOffer(): Promise<void> {
-    const conn = createPeerConnection(mySessionId)
-    if (!conn) {
-      setTransport('relay')
-      void pump(true)
+  async function processSnapshot(duel: GameDuelDto) {
+    if (stopped || duel.id !== options.duelId || duel.gameSlug !== options.gameSlug) return
+    if (duel.status === 'completed') {
+      stop()
+      options.onDuelCompleted(duel)
       return
     }
-    const channel = conn.createDataChannel('hockey', {
-      ordered: false,
-      maxRetransmits: 0,
-    })
-    attachDataChannel(channel)
-    try {
-      const offer = await conn.createOffer()
-      await conn.setLocalDescription(offer)
-      if (stopped || !localRtc) return
-      localRtc.sdp = offer.sdp ?? ''
-      localRtc.sdpType = 'offer'
-      localRtc.updatedAt = Date.now()
-      dirty = true
-      void pump(true)
-    } catch {
-      setTransport('relay')
-      void pump(true)
+    const remote = host ? duel.liveState?.opponent : duel.liveState?.challenger
+    if (!remote) return
+    if (remote.updatedAt > lastHttpUpdate) {
+      lastHttpUpdate = remote.updatedAt
+      heardPeer(false)
     }
+    if (acceptState(remote)) options.onRemoteState(remote, duel)
+    for (const attack of remote.attacks ?? []) receiveAttack(attack)
+    if (remote.attackAck && remote.attackAck <= attackSeq) {
+      while (outgoing.length && outgoing[0]!.seq <= remote.attackAck) outgoing.shift()
+    }
+    if (remote.hockey) receiveHockey(remote.hockey)
+    if (remote.rtc) await applySignal(remote.rtc)
   }
 
-  async function handleRemoteRtcSignal(remoteRtc: GameDuelLiveRtcSignal): Promise<void> {
-    if (!enableRtc || stopped) return
-
-    if (options.role === 'opponent') {
-      // Guest 等待房主的 Offer；若房主刷新重开（sessionId 变化），自动重建连接
-      if (remoteRtc.sdpType === 'offer' && remoteRtc.sdp && remoteRtc.sessionId !== remoteRtcSessionId) {
-        remoteRtcSessionId = remoteRtc.sessionId
-        const conn = createPeerConnection(remoteRtc.sessionId)
-        if (!conn) {
-          setTransport('relay')
-          return
-        }
-        conn.ondatachannel = (event) => {
-          if (stopped) return
-          attachDataChannel(event.channel)
-        }
-        try {
-          await conn.setRemoteDescription({ type: 'offer', sdp: remoteRtc.sdp })
-          remoteSdpApplied = true
-          const answer = await conn.createAnswer()
-          await conn.setLocalDescription(answer)
-          if (stopped || !localRtc) return
-          localRtc.sdp = answer.sdp ?? ''
-          localRtc.sdpType = 'answer'
-          localRtc.updatedAt = Date.now()
-          dirty = true
-          void pump(true)
-        } catch {
-          setTransport('relay')
-          return
-        }
-      }
-    } else {
-      // Host 等待对手对当前 sessionId 的 Answer
-      if (
-        pc &&
-        !remoteSdpApplied &&
-        remoteRtc.sdpType === 'answer' &&
-        remoteRtc.sdp &&
-        remoteRtc.sessionId === mySessionId
-      ) {
-        remoteRtcSessionId = remoteRtc.sessionId
-        try {
-          await pc.setRemoteDescription({ type: 'answer', sdp: remoteRtc.sdp })
-          remoteSdpApplied = true
-        } catch {
-          setTransport('relay')
-          return
-        }
-      }
-    }
-
-    // 吸收新增的远端 ICE 候选
-    const cands = remoteRtc.candidates ?? []
-    if (cands.length > appliedRemoteCandidateCount && remoteRtc.sessionId === remoteRtcSessionId) {
-      const fresh = cands.slice(appliedRemoteCandidateCount)
-      appliedRemoteCandidateCount = cands.length
-      pendingRemoteCandidates.push(...fresh)
-      await flushPendingRemoteCandidates()
-    }
+  function schedule(delay: number) {
+    clearTimeout(pollTimer)
+    pollTimer = setTimeout(() => void pump(false), delay)
   }
 
-  function processDuelSnapshot(duel: GameDuelDto): void {
-    if (stopped) return
-
-    const remote =
-      options.role === 'challenger'
-        ? (duel.liveState?.opponent ?? null)
-        : (duel.liveState?.challenger ?? null)
-
-    if (remote) {
-      markPeerOnline()
-      options.onRemoteState(remote, duel)
-
-      if (Array.isArray(remote.attacks)) {
-        for (const attack of remote.attacks) {
-          if (attack.seq > seenRemoteAttackSeq) {
-            seenRemoteAttackSeq = attack.seq
-            options.onRemoteAttack(attack)
-          }
-        }
-      }
-
-      if (enableRtc && remote.rtc) {
-        void handleRemoteRtcSignal(remote.rtc)
-      }
-
-      // 冰球 HTTP 中继帧（仅在 P2P 未连通时采用）
-      if (isHockey && transport !== 'p2p' && remote.hockey && remote.hockey.seq > seenRemoteHockeySeq) {
-        seenRemoteHockeySeq = remote.hockey.seq
-        options.onRtcMessage(remote.hockey as unknown as Record<string, unknown>)
-      }
-    }
-
-    if (duel.status === 'completed' && !completedNotified) {
-      completedNotified = true
-      options.onDuelCompleted(duel)
-      stop()
-    }
-  }
-
-  function nextPollDelayMs(): number {
-    if (isHockey) {
-      if (transport === 'p2p') return 3500
-      if (transport === 'relay') return 220
-      return 420
-    }
-    return transport === 'p2p' ? 2400 : 520
-  }
-
-  function scheduleNextPoll(delayOverride?: number): void {
-    if (stopped) return
-    if (pollTimer !== null) {
-      clearTimeout(pollTimer)
-      pollTimer = null
-    }
-    pollTimer = setTimeout(() => {
-      pollTimer = null
-      void pump(false)
-    }, delayOverride ?? nextPollDelayMs())
-  }
-
-  async function pump(forceWrite: boolean): Promise<void> {
+  async function pump(force: boolean) {
     if (stopped) return
     if (inFlight) {
-      if (forceWrite) pendingFlush = true
+      if (force) pendingFlush = true
       return
     }
     inFlight = true
-    const shouldWrite = forceWrite || dirty
-    if (shouldWrite) dirty = false
-
+    const write = force || dirty || Date.now() - lastWrite >= 3000
+    if (write) dirty = false
     try {
-      const duel = shouldWrite
-        ? await options.syncState(buildPayload())
-        : await options.fetchDuel()
-      if (duel) {
-        processDuelSnapshot(duel)
+      const duel = write ? await options.syncState(buildPayload()) : await options.fetchDuel()
+      if (!duel) {
+        if (write) dirty = true
+        failures++
+      } else {
+        failures = 0
+        if (write) lastWrite = Date.now()
+        await processSnapshot(duel)
       }
     } finally {
       inFlight = false
       if (!stopped) {
-        if (pendingFlush) {
+        if (failures) {
+          schedule(Math.min(5000, 400 * 2 ** Math.min(4, failures - 1)))
+        } else if (pendingFlush) {
           pendingFlush = false
           void pump(true)
         } else {
-          scheduleNextPoll()
+          schedule(transport === 'p2p' ? 2400 : isHockey ? 220 : 520)
         }
       }
     }
   }
 
-  function start(): void {
-    stopped = false
-    emitConnection()
-
-    if (enableRtc) {
-      if (isHockey) {
-        fallbackTimer = setTimeout(() => {
-          fallbackTimer = null
-          if (!stopped && transport === 'connecting') {
-            setTransport('relay')
-            scheduleNextPoll(80)
-          }
-        }, RTC_RELAY_FALLBACK_MS)
-      }
-
-      if (options.role === 'challenger') {
-        void startHostOffer()
-        return
-      }
+  function checkConnection() {
+    const now = Date.now()
+    if (transport === 'p2p') {
+      if (now - lastDirect > 3500) fallback()
+      else send({ _kind: 'heartbeat' })
+    } else if (pc && now - connectingSince > 12000) {
+      fallback()
+    } else if (host && !pc && retryAt && now >= retryAt && retries < 3 &&
+               typeof RTCPeerConnection !== 'undefined') {
+      retries++
+      void offer()
+    } else if (transport === 'connecting' && now - connectingSince >= RTC_RELAY_FALLBACK_MS) {
+      connection('relay', peerOnline)
     }
+    if (peerOnline && now - lastPeer > 8000) connection(transport, false)
+  }
 
+  function start() {
+    connectingSince = Date.now()
+    watchdog = setInterval(checkConnection, 1000)
+    options.onConnectionChange({ transport, peerOnline })
+    if (typeof RTCPeerConnection === 'undefined') connection('relay', false)
+    else if (host) {
+      schedule(400)
+      void offer()
+      return
+    }
     void pump(true)
   }
 
-  function stop(): void {
+  function stop() {
     stopped = true
-    if (pollTimer !== null) {
-      clearTimeout(pollTimer)
-      pollTimer = null
-    }
-    if (fallbackTimer !== null) {
-      clearTimeout(fallbackTimer)
-      fallbackTimer = null
-    }
+    clearInterval(watchdog)
+    clearTimeout(pollTimer)
     closeRtc()
   }
 
-  function updateLocalState(
-    partial: {
-      score?: number
-      progress?: number
-      remaining?: number
-      status?: GameDuelSideStatus
-      finishedScore?: number
-      board?: GameDuelLiveBoardSnapshot
-    },
-    immediate = false,
-  ): void {
-    localState = {
-      ...localState,
-      ...(partial.score !== undefined ? { score: Math.max(0, Math.round(partial.score)) } : {}),
-      ...(partial.progress !== undefined
-        ? { progress: Math.max(0, Math.min(100, Math.round(partial.progress))) }
-        : {}),
-      ...(partial.remaining !== undefined ? { remaining: Math.max(0, Math.round(partial.remaining)) } : {}),
-      ...(partial.status !== undefined ? { status: partial.status } : {}),
-      ...(partial.finishedScore !== undefined
-        ? { finishedScore: Math.max(0, Math.round(partial.finishedScore)) }
-        : {}),
-      updatedAt: Date.now(),
-    }
-    if (partial.board) {
-      localBoard = partial.board
-    }
-    dirty = true
-    if (dc && dc.readyState === 'open' && !isHockey) {
-      try {
-        dc.send(
-          JSON.stringify({
-            _kind: 'live-state',
-            score: localState.score,
-            progress: localState.progress,
-            remaining: localState.remaining,
-            status: localState.status,
-            finishedScore: localState.finishedScore,
-            ...(localBoard ? { board: localBoard } : {}),
-          }),
-        )
-      } catch {
-        // 忽略 DataChannel 发送异常，HTTP 轮询兜底
-      }
-    }
-    if (immediate && !stopped) {
-      void pump(true)
-    }
-  }
-
-  function sendAttack(kind: 'garbage' | 'fog', power = 1): void {
-    attackSeq += 1
-    const entry: GameDuelLiveAttack = {
-      seq: attackSeq,
-      kind,
-      power: Math.max(1, Math.min(5, Math.round(power))),
-      at: Date.now(),
-    }
-    outgoingAttacks.push(entry)
-    if (outgoingAttacks.length > MAX_ATTACK_HISTORY) {
-      outgoingAttacks.splice(0, outgoingAttacks.length - MAX_ATTACK_HISTORY)
-    }
-    if (dc && dc.readyState === 'open') {
-      try {
-        dc.send(JSON.stringify({ _kind: 'attack', ...entry }))
-      } catch {
-        // 忽略 DataChannel 发送异常，HTTP 同步保证送达
-      }
-    }
-    dirty = true
-    if (!stopped) {
-      void pump(true)
-    }
-  }
-
-  function sendRtcPacket(packet: Record<string, unknown>): void {
+  function updateLocalState(partial: Parameters<DuelLiveSession['updateLocalState']>[0], immediate = false) {
     if (stopped) return
-    if (dc && dc.readyState === 'open') {
-      try {
-        dc.send(JSON.stringify(packet))
-        return
-      } catch {
-        // DataChannel 发送失败时降级走中继
-        setTransport('relay')
-      }
-    }
-    if (isHockey) {
-      hockeySeq += 1
-      localHockey = packetToHockeyFrame(packet, hockeySeq)
-      dirty = true
-    }
+    localState = { ...localState, ...partial, stateSeq: ++stateSeq, updatedAt: Date.now() }
+    dirty = true
+    if (!isHockey) send({ _kind: 'live-state', ...localState })
+    if (immediate && (!failures || partial.finishedScore !== undefined) &&
+        (transport !== 'p2p' || isHockey || partial.finishedScore !== undefined)) void pump(true)
   }
 
-  return {
-    start,
-    stop,
-    updateLocalState,
-    sendAttack,
-    sendRtcPacket,
+  function sendAttack(kind: 'garbage' | 'fog', power = 1) {
+    if (stopped || isHockey || kind !== expectedAttack) return
+    const entry = { seq: ++attackSeq, kind, power: Math.max(1, Math.min(5, Math.round(power))), at: Date.now() }
+    outgoing.push(entry)
+    send({ _kind: 'attack', ...entry })
+    dirty = true
+    if (!failures && transport !== 'p2p') void pump(true)
   }
+
+  function sendRtcPacket(packet: Record<string, unknown>) {
+    if (stopped || !isHockey) return
+    localHockey = packetToHockeyFrame(packet, ++stateSeq)
+    send(localHockey)
+    if (transport !== 'p2p') dirty = true
+  }
+
+  return { start, stop, updateLocalState, sendAttack, sendRtcPacket }
 }
